@@ -1,0 +1,132 @@
+// Messages between the plugin UI and the local bridge.
+export const PORT = 3947;
+
+export type PickedLevel = "basic" | "balanced" | "deep";
+export type Level = "auto" | PickedLevel;
+export type Effort = "auto" | "low" | "medium" | "high";
+export type Kind = "frame" | "section" | "component" | "instance" | "group" | "text" | "image" | "shape";
+
+export interface NodeRef {
+  id: string;
+  name: string;
+  type: string;
+  width?: number;
+  height?: number;
+  kind?: Kind;
+  /** Sits directly on the page (or in a section). */
+  top?: boolean;
+  /** Name of the nearest frame around it. */
+  parentName?: string;
+  /** How the message text mentions it, such as "@Nút (2)". */
+  label?: string;
+}
+
+export interface TokenRef {
+  id: string;
+  name: string;
+  type: "variable" | "text" | "color" | "effect" | "grid";
+  value?: string;
+}
+
+export interface FileContext {
+  file: string;
+  page: { id: string; name: string };
+}
+
+export interface ImageInput {
+  mime: string;
+  /** base64, without the data: prefix */
+  data: string;
+  /** Small data: URL kept in the history */
+  thumb: string;
+  /** Full quality, in a format Figma accepts, for use in the design */
+  original?: { mime: string; data: string; width: number; height: number };
+}
+
+/** A picture the user attached, by its number within the chat. */
+export interface ChatImage {
+  number: number;
+  mime: string;
+  width: number;
+  height: number;
+}
+
+export interface Used {
+  auto: boolean;
+  level: PickedLevel;
+  seconds: number;
+  toolCalls: number;
+}
+
+export interface ChatMessage {
+  role: "user" | "assistant" | "error";
+  text: string;
+  at: string;
+  nodes?: NodeRef[];
+  thumbs?: string[];
+  images?: number[];
+  steps?: Array<{ text: string; ok: boolean }>;
+  frames?: NodeRef[];
+  used?: Used;
+}
+
+export interface Chat {
+  id: string;
+  title: string;
+  createdAt: string;
+  updatedAt: string;
+  sessionId: string | null;
+  level: Level;
+  effort: Effort;
+  lastLevel: PickedLevel | null;
+  messages: ChatMessage[];
+  images?: ChatImage[];
+}
+export type ChatInfo = Pick<Chat, "id" | "title" | "updatedAt">;
+
+export type ToolReply =
+  | { ok: true; value: unknown; image?: string }
+  | { ok: false; error: string };
+
+export interface ClaudeStatus {
+  login: "ok" | "none" | "api_key" | "error";
+  plan?: string;
+}
+
+export type ToBridge =
+  | { type: "hello"; fileId: string }
+  | { type: "chat"; chatId: string | null; text: string; nodes: NodeRef[]; tokens: TokenRef[]; images: ImageInput[]; context: FileContext; level: Level; effort: Effort }
+  | { type: "stop" }
+  | { type: "tool_result"; id: number; reply: ToolReply }
+  | { type: "chat_open"; chatId: string }
+  | { type: "chat_delete"; chatId: string }
+  | { type: "chat_rename"; chatId: string; title: string }
+  | { type: "turn_frames"; chatId: string; frames: NodeRef[] }
+  | { type: "conventions_save"; text: string }
+  | { type: "status_check" };
+
+export interface TurnUsage {
+  seconds: number;
+  toolCalls: number;
+  inputTokens: number;
+  cachedTokens: number;
+  outputTokens: number;
+}
+
+export type ToUi =
+  | { type: "ready"; version: string }
+  | ({ type: "status" } & ClaudeStatus)
+  | { type: "chats"; items: ChatInfo[]; running: string | null }
+  | { type: "chat_opened"; chat: Chat }
+  | { type: "conventions"; text: string }
+  | { type: "conventions_proposed"; chatId: string; text: string }
+  | { type: "turn_started"; chatId: string }
+  | { type: "turn_level"; chatId: string; auto: boolean; level: PickedLevel }
+  | { type: "text"; chatId: string; text: string }
+  | { type: "text_break"; chatId: string }
+  | { type: "tool_call"; chatId: string; id: number; name: string; args: Record<string, unknown> }
+  | { type: "limit"; window: string; percent: number | null; resetsAt: number | null }
+  /** The message was not taken, so no turn started. */
+  | { type: "refused"; text: string }
+  | { type: "error"; chatId?: string; text: string }
+  | { type: "turn_done"; chatId: string; message: ChatMessage | null };

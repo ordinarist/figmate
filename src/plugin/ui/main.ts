@@ -1,0 +1,288 @@
+import type { Chat, ChatInfo, FileContext, ToBridge, ToUi } from "../../shared/protocol.ts";
+import { chatView, stepText } from "./chat.ts";
+import { composer, type Draft } from "./composer.ts";
+import { $ } from "./dom.ts";
+import { icon } from "./icons.ts";
+import { chatList } from "./list.ts";
+import { notesPanel, proposal } from "./notes.ts";
+import { picker } from "./picker.ts";
+import { healthLine, problem, statusCard, type Health } from "./status.ts";
+import { tooltips } from "./tip.ts";
+
+declare const __TOKEN__: string;
+declare const __PORT__: number;
+declare const __VERSION__: string;
+
+type Prefs = Pick<Chat, "level" | "effort">;
+
+const WINDOW: Record<string, string> = { five_hour: "5-hour limit", seven_day: "weekly limit" };
+
+let ws: WebSocket | null = null;
+let fileId: string | null = null;
+let context: FileContext | null = null;
+let items: ChatInfo[] = [];
+/** The chat on screen. null is a new, empty one. */
+let chat: Chat | null = null;
+let running: string | null = null;
+/** The turn this window started; "new" until the bridge names its chat. */
+let mine: string | null = null;
+/** The message on its way, until the bridge takes it. */
+let sent: { draft: Draft; el: HTMLElement } | null = null;
+/** Levels chosen here: for the next message of each chat, and for new chats. */
+const choices = new Map<string, Prefs>();
+let lastChoice: Prefs = { level: "auto", effort: "auto" };
+let screen: "chat" | "list" | "notes" = "chat";
+/** Where Back leads from the Customize screen. */
+let from: "chat" | "list" = "chat";
+let conventions = "";
+let cardOpen = false;
+/** Shown once the answer is complete, so it stays under it. */
+let proposed: string | null = null;
+let firstList = true;
+const health: Health = { connected: false, waited: false, status: null, bridge: null, plugin: __VERSION__ };
+
+const toFigma = (m: unknown) => parent.postMessage({ pluginMessage: m }, "*");
+const toBridge = (m: ToBridge) => { if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(m)); };
+const goto = (id: string) => toFigma({ type: "goto", id });
+
+const view = chatView($("log"), { goto, quick: (text) => box.fill(text) });
+const box = composer({ send, stop: () => toBridge({ type: "stop" }), goto, search: (m) => toFigma({ type: "search", ...m }), conventions: () => editNotes(conventions), error: (text) => view.add({ role: "error", text, at: "" }) });
+const notes = notesPanel($("notes"), { save: (text) => toBridge({ type: "conventions_save", text }), close: () => go(from) });
+const level = picker($("levels"), (prefs) => {
+  lastChoice = prefs;
+  if (chat) choices.set(chat.id, prefs);
+  toFigma({ type: "prefs_save", prefs });
+});
+const list = chatList($("list"), {
+  open: (chatId) => { toBridge({ type: "chat_open", chatId }); go("chat"); },
+  rename: (chatId, title) => toBridge({ type: "chat_rename", chatId, title }),
+  notes: () => editNotes(conventions),
+  remove: (chatId) => toBridge({ type: "chat_delete", chatId }),
+});
+const drawCard = statusCard($("card"), {
+  retry: () => { toBridge({ type: "status_check" }); if (!health.connected) connect(); },
+  close: () => { cardOpen = false; refresh(); },
+});
+
+const isRunning = () => !!chat && (running === chat.id || mine === chat.id);
+
+function refresh() {
+  const blocked = !!problem(health);
+  $("title").textContent = screen === "list" ? "Chats" : screen === "notes" ? "Customize" : chat?.title ?? "New chat";
+  const dot = $("dot");
+  const busy = running !== null || mine !== null;
+  dot.className = blocked || !health.connected ? "" : busy ? "busy" : "on";
+  dot.dataset.tip = busy && health.connected ? "Claude is working" : healthLine(health);
+  dot.setAttribute("aria-label", dot.dataset.tip);
+  $("back").hidden = screen === "list";
+  $("back").dataset.tip = screen === "notes" && from === "chat" ? "Back to chat" : "Back to chats";
+  $("back").setAttribute("aria-label", $("back").dataset.tip!);
+  $("log").hidden = screen !== "chat";
+  $("list").hidden = screen !== "list";
+  $("notes").hidden = screen !== "notes";
+  $("card").hidden = !(blocked || cardOpen);
+  $("compose").hidden = blocked || screen !== "chat";
+  if (blocked || cardOpen) drawCard(health);
+  const here = mine !== null && (mine === "new" || mine === chat?.id);
+  box.setState(here ? "mine" : busy || !health.connected || !context || !fileId ? "blocked" : "ready");
+  $("note").textContent = here ? "Claude is working…" : busy ? running === chat?.id ? "Claude is working in another window" : "Claude is working in another chat" : "";
+  list.update({ items, running, current: chat?.id ?? null });
+}
+
+function go(to: typeof screen) {
+  screen = to;
+  refresh();
+  if (to === "list") list.focus();
+}
+
+function editNotes(text: string) {
+  if (screen !== "notes") from = screen;
+  go("notes");
+  notes.open(text);
+}
+
+function show(next: Chat | null) {
+  chat = next;
+  view.show(chat, isRunning());
+  level.set(chat ? choices.get(chat.id) ?? { level: chat.level, effort: chat.effort } : lastChoice);
+  refresh();
+}
+
+function send(d: Draft): boolean {
+  if (!context || mine !== null || ws?.readyState !== WebSocket.OPEN) return false;
+  proposed = null;
+  mine = chat?.id ?? "new";
+  toFigma({ type: "turn_start" });
+  const el = view.add({ role: "user", text: d.text, at: "", thumbs: d.images.map((i) => i.thumb), ...(d.nodes.length ? { nodes: d.nodes } : {}) });
+  sent = { draft: d, el };
+  $("log").scrollTop = $("log").scrollHeight;
+  toBridge({ type: "chat", chatId: chat?.id ?? null, ...d, context, ...level.value });
+  refresh();
+  return true;
+}
+
+function offer(text: string) {
+  view.extra(proposal(text, { save: () => toBridge({ type: "conventions_save", text }), edit: () => editNotes(text) }));
+}
+
+function endTurn(chatId: string | null) {
+  mine = null;
+  toFigma({ type: "turn_end", chatId });
+}
+
+function onBridge(m: ToUi) {
+  switch (m.type) {
+    case "ready":
+      health.bridge = m.version;
+      break;
+    case "status":
+      health.status = { login: m.login, plan: m.plan };
+      break;
+    case "chats": {
+      const finished = running !== null && m.running === null ? running : null;
+      ({ items, running } = m);
+      const info = items.find((c) => c.id === chat?.id);
+      if (chat && info) chat.title = info.title;
+      else if (chat && mine === null) show(null); // deleted, here or in another window
+      // Another window just finished the chat shown here: load its answer.
+      if (finished && finished === chat?.id) toBridge({ type: "chat_open", chatId: finished });
+      if (firstList && !chat && mine === null && items[0]) toBridge({ type: "chat_open", chatId: items[0].id });
+      firstList = false;
+      break;
+    }
+    case "chat_opened":
+      if (m.chat.id !== chat?.id) proposed = null;
+      show(m.chat);
+      if (proposed !== null && !isRunning()) offer(proposed);
+      return;
+    case "refused": {
+      const back = sent;
+      sent = null;
+      if (mine !== null) endTurn(null);
+      if (back) { back.el.remove(); box.restore(back.draft); }
+      view.add({ role: "error", text: m.text, at: "" });
+      break;
+    }
+    case "turn_started":
+      sent = null;
+      if (mine === "new") {
+        const { level: l, effort } = level.value;
+        chat = { id: m.chatId, title: items.find((c) => c.id === m.chatId)?.title ?? "New chat", createdAt: "", updatedAt: "", sessionId: null, level: l, effort, lastLevel: null, messages: [] };
+        choices.set(m.chatId, level.value);
+      }
+      mine = running = m.chatId;
+      break;
+    case "conventions":
+      conventions = m.text;
+      return;
+    case "conventions_proposed":
+      if (m.chatId === chat?.id) proposed = m.text;
+      return;
+    case "text":
+      if (m.chatId === chat?.id) view.text(m.text);
+      return;
+    case "text_break":
+      if (m.chatId === chat?.id) view.textBreak();
+      return;
+    case "tool_call":
+      if (m.chatId === chat?.id) view.step(m.id, typeof m.args.summary === "string" ? m.args.summary : stepText(m.name));
+      toFigma({ type: "tool_call", id: m.id, name: m.name, args: m.args });
+      return;
+    case "limit":
+      if (m.percent !== null) $("limit").textContent = `${Math.round(m.percent <= 1 ? m.percent * 100 : m.percent)}% of ${WINDOW[m.window] ?? "limit"} used`;
+      return;
+    case "error":
+      if (!m.chatId || m.chatId === chat?.id) view.add({ role: "error", text: m.text, at: "" });
+      break;
+    case "turn_done":
+      if (m.chatId === chat?.id) view.finish(m.message);
+      if (running === m.chatId) running = null;
+      endTurn(m.chatId);
+      if (proposed !== null && m.chatId === chat?.id) offer(proposed);
+      break;
+  }
+  refresh();
+}
+
+window.onmessage = (e: MessageEvent) => {
+  const m = e.data?.pluginMessage;
+  switch (m?.type) {
+    case "file":
+      fileId = m.fileId;
+      if (m.prefs) lastChoice = m.prefs;
+      if (!chat) level.set(lastChoice);
+      hello();
+      return refresh();
+    case "context":
+      context = m.context;
+      box.select(m.nodes, m.total);
+      return refresh();
+    case "tool_result":
+      view.stepDone(m.id, m.reply.ok ? undefined : m.reply.error);
+      return toBridge({ type: "tool_result", id: m.id, reply: m.reply });
+    case "results":
+      return box.results(m);
+    case "goto_failed":
+      box.gone(m.id);
+      return view.gone(m.id);
+    case "new_frames":
+      if (!m.chatId || !m.frames.length) return;
+      toBridge({ type: "turn_frames", chatId: m.chatId, frames: m.frames });
+      if (chat?.id === m.chatId) toBridge({ type: "chat_open", chatId: m.chatId });
+  }
+};
+
+function hello() {
+  if (fileId) toBridge({ type: "hello", fileId });
+}
+
+let retry: ReturnType<typeof setTimeout> | undefined;
+function connect() {
+  clearTimeout(retry);
+  if (ws && ws.readyState !== WebSocket.CLOSED) return;
+  const socket = (ws = new WebSocket(`ws://localhost:${__PORT__}/?token=${__TOKEN__}`));
+  socket.onopen = () => {
+    Object.assign(health, { connected: true, waited: false });
+    hello();
+    refresh();
+  };
+  socket.onmessage = (e) => onBridge(JSON.parse(e.data));
+  socket.onclose = () => {
+    const lost = health.connected;
+    Object.assign(health, { connected: false, status: null, bridge: null });
+    running = null;
+    sent = null;
+    if (mine !== null) {
+      view.add({ role: "error", text: "The connection to Claude was lost. What was done so far is saved.", at: "" });
+      endTurn(null);
+    }
+    if (lost) setTimeout(waited, 5000);
+    refresh();
+    retry = setTimeout(connect, 2000);
+  };
+}
+const waited = () => { if (!health.connected) { health.waited = true; refresh(); } };
+
+for (const [id, name] of [["back", "back"], ["new", "compose"], ["mini", "collapse"]] as const) $(id).append(icon(name));
+tooltips();
+$("back").onclick = () => go(screen === "notes" ? from : "list");
+$("new").onclick = () => { show(null); go("chat"); box.focus(); };
+$("dot").onclick = () => { cardOpen = !cardOpen; if (cardOpen) toBridge({ type: "status_check" }); refresh(); };
+$("mini").onclick = () => {
+  const on = document.body.classList.toggle("mini");
+  $("mini").replaceChildren(icon(on ? "expand" : "collapse"));
+  $("mini").setAttribute("aria-label", ($("mini").dataset.tip = on ? "Expand" : "Shrink to a small bar"));
+  toFigma({ type: "collapse", on });
+};
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !e.isComposing && screen === "list") go("chat"); });
+$("grip").onpointerdown = (e) => {
+  const grip = e.currentTarget as HTMLElement;
+  grip.setPointerCapture(e.pointerId);
+  grip.onpointermove = (ev) => toFigma({ type: "resize", width: ev.clientX + 6, height: ev.clientY + 6 });
+  grip.onpointerup = () => { grip.onpointermove = null; };
+};
+
+show(null);
+toFigma({ type: "init" });
+connect();
+setTimeout(waited, 5000);

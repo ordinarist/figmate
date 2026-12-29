@@ -1,0 +1,26 @@
+# Thay đổi
+
+Đánh số theo SemVer. Số phiên bản nằm ở `package.json`, mỗi bản phát hành có tag `vX.Y.Z`.
+
+## 0.2.0 — 2026-12-29
+
+- Tên mới: **Figmate** (`@ordinarist/figmate`). Dữ liệu cũ ở `~/.figma-claude` tự chuyển sang `~/.figmate`.
+- `id` mới của plugin: `ordinarist-figmate`. Phải import lại vào Figma; danh sách chat của bản cũ không theo sang.
+- Giấy phép MIT, README tiếng Anh và tiếng Việt.
+- Giao diện tiếng Anh, có tooltip, nút quay lại, góc kéo đổi kích thước.
+- Ảnh gửi trong chat đặt thẳng được vào thiết kế, giữ chất lượng gốc.
+- Tìm layer không làm khựng Figma ở file rất lớn.
+- Nhiều chat cho mỗi file: lưu trên máy, tìm, đổi tên, xoá, mở lại là chat tiếp.
+- Ô chat hiện loại layer bằng biểu tượng và màu, ghim được layer, bấm để tới layer.
+- Tự điền: `@` layer, `{` variable và style, `/` lệnh. Tìm không cần dấu.
+- Mức AI: Auto, Basic (Haiku), Balanced (Sonnet), Advanced (Opus), kèm mức suy nghĩ. Đổi được giữa cuộc chat.
+- Dán ảnh vào chat, quy ước riêng cho từng file, nút tới frame vừa tạo.
+- Nhớ kích thước cửa sổ, thu nhỏ được.
+- Báo rõ khi chưa nối, chưa đăng nhập hoặc có bản mới, kèm việc cần làm.
+- Bộ cài một lệnh, tự chạy khi mở máy; không cần mở Terminal nữa.
+- Claude có sẵn hàm dựng khung, không phải viết lại ở mỗi lần gọi.
+
+## 0.1.0 — 2026-12-29
+
+- Bản thử: một chat, tự nhận layer đang chọn, 7 tool Figma, hoàn tác theo lượt.
+- Cầu nối trên máy có mã bí mật, chạy bằng gói Claude đã đăng nhập.

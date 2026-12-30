@@ -58,6 +58,22 @@ export interface Used {
   toolCalls: number;
 }
 
+export type Severity = "high" | "medium" | "low";
+export interface Point {
+  severity: Severity;
+  title: string;
+  problem?: string;
+  fix: string;
+  node?: NodeRef;
+}
+/** Suggestions the user can tick and send to be fixed. */
+export interface Points {
+  id: string;
+  items: Point[];
+  /** Positions already sent to be fixed. */
+  sent: number[];
+}
+
 export interface ChatMessage {
   role: "user" | "assistant" | "error";
   text: string;
@@ -67,6 +83,9 @@ export interface ChatMessage {
   images?: number[];
   steps?: Array<{ text: string; ok: boolean }>;
   frames?: NodeRef[];
+  points?: Points;
+  /** Part of a review, which the Claude of this chat did not see. */
+  review?: boolean;
   used?: Used;
 }
 
@@ -95,7 +114,7 @@ export interface ClaudeStatus {
 
 export type ToBridge =
   | { type: "hello"; fileId: string }
-  | { type: "chat"; chatId: string | null; text: string; nodes: NodeRef[]; tokens: TokenRef[]; images: ImageInput[]; context: FileContext; level: Level; effort: Effort }
+  | { type: "chat"; chatId: string | null; text: string; nodes: NodeRef[]; tokens: TokenRef[]; images: ImageInput[]; context: FileContext; level: Level; effort: Effort; review?: boolean; fix?: { list: string; items: number[] } }
   | { type: "stop" }
   | { type: "tool_result"; id: number; reply: ToolReply }
   | { type: "chat_open"; chatId: string }

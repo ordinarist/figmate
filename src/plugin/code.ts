@@ -26,6 +26,13 @@ async function goto(id: string) {
   figma.viewport.scrollAndZoomIntoView([node]);
 }
 
+/** A small picture of a layer as it looks now. */
+async function preview(id: string): Promise<string> {
+  const n: any = await figma.getNodeByIdAsync(id);
+  const scale = Math.min(1, 640 / n.width, 1600 / n.height);
+  return figma.base64Encode(await n.exportAsync({ format: "PNG", constraint: { type: "SCALE", value: scale } }));
+}
+
 async function main() {
   // No position here: Figma itself reopens the window where it was last.
   let size = { ...DEFAULT, ...(await figma.clientStorage.getAsync("window").catch(() => null)) };
@@ -77,6 +84,15 @@ async function main() {
         break;
       case "release_notes":
         if (/^\d+\.\d+\.\d+$/.test(msg.version)) figma.openExternal(`https://github.com/ordinarist/figmate/releases/tag/v${msg.version}`);
+        break;
+      case "open_url":
+        if (/^https?:\/\//i.test(msg.url)) figma.openExternal(msg.url);
+        break;
+      case "layer_info":
+        for (const id of msg.ids) void figma.getNodeByIdAsync(id).catch(() => null).then((n: any) => post({ type: "layer_info", id, node: n && n.type !== "PAGE" ? layerRef(n) : null }));
+        break;
+      case "preview":
+        void preview(msg.id).catch(() => null).then((data) => post({ type: "preview", id: msg.id, data }));
         break;
       case "prefs_save":
         void figma.clientStorage.setAsync("prefs", msg.prefs);

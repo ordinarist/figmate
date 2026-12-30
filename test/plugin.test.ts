@@ -64,6 +64,56 @@ test("markdown escapes HTML", () => {
   assert.equal(markdown("- a\n- b"), "<ul><li>a</li><li>b</li></ul>");
 });
 
+test("markdown shows tables, links and layers, and nothing dangerous", () => {
+  assert.equal(markdown("| A | B |\n|---|:-:|\n| **x** | 1 \\| 2 |\n| y |\nsau"), '<div class="table"><table><tr><th>A</th><th>B</th></tr><tr><td><b>x</b></td><td>1 | 2</td></tr><tr><td>y</td><td></td></tr></table></div><p>sau</p>');
+  assert.equal(markdown("a | b"), "<p>a | b</p>");
+  const link = (s: string) => /data-(url|node)="([^"]*)"/.exec(markdown(s))?.slice(1).join(" ");
+  assert.equal(link("[web](https://a.vn/x?a=1&b=2)"), "url https://a.vn/x?a=1&amp;b=2");
+  assert.equal(link("xem https://a.vn/x."), "url https://a.vn/x");
+  assert.equal(link("**[Hero](layer:I12:3;4:5)**"), "node I12:3;4:5");
+  assert.match(markdown("![Hero](layer:1:2)"), /class="preview" data-node="1:2"/);
+  assert.match(markdown("![x](https://a.vn/a.png)"), /data-url="https:\/\/a.vn\/a.png"/);
+  assert.doesNotMatch(markdown("![x](https://a.vn/a.png)"), /<img/);
+  for (const bad of ["[x](javascript:alert(1))", "[x](data:text/html,1)", '[x](https://a.vn/"onclick="1)', "[x](layer:1:2\"><img>)"]) assert.doesNotMatch(markdown(bad), /data-url="(?!https:\/\/a\.vn\/&quot;)|<img|"onclick="/, bad);
+  assert.equal(link("`https://a.vn`"), undefined);
+});
+
+test("measuring finds hard-to-read text, small buttons and things cut off", async () => {
+  const { page } = installFigma();
+  const solid = (v: number, opacity = 1) => ({ type: "SOLID", color: { r: v, g: v, b: v }, opacity });
+  const phone = new FakeNode("FRAME", "Phone", { width: 390, height: 800, fills: [solid(1)] });
+  page.appendChild(phone);
+  const text = (name: string, props: any, parent = phone) => { const t = new FakeNode("TEXT", name, { width: 100, height: 20, characters: name, fontSize: 16, fontWeight: 400, fills: [solid(0)], ...props }); parent.appendChild(t); return t; };
+  text("Rõ", {});
+  text("Nhạt", { y: 30, fills: [solid(0.7)] });
+  text("Mờ", { y: 60, opacity: 0.3 });
+  text("Ẩn", { y: 90, fills: [solid(0.9)], visible: false });
+  text("Chữ lớn", { y: 120, fontSize: 32, fills: [solid(0.55)] }); // 3.4 is enough for large text
+  phone.appendChild(new FakeNode("RECTANGLE", "Ảnh", { y: 200, width: 390, height: 100, fills: [{ type: "IMAGE" }] }));
+  text("Trên ảnh", { y: 240, fills: [solid(1)] });
+  phone.appendChild(new FakeNode("RECTANGLE", "Nền đen", { y: 400, width: 390, height: 100, fills: [solid(0)] }));
+  text("Đen trên đen", { y: 440, fills: [solid(0.1)] });
+  const button = new FakeNode("INSTANCE", "Nút Đặt lịch", { y: 600, width: 120, height: 32, fills: [solid(0)] });
+  phone.appendChild(button);
+  button.appendChild(new FakeNode("FRAME", "icon", { width: 16, height: 16 }));
+  text("Nhỏ", { y: 650, fontSize: 10 });
+  text("Tràn", { y: 700, x: 350 });
+  const card = new FakeNode("FRAME", "Thẻ", { y: 740, width: 60, height: 20, clipsContent: true });
+  phone.appendChild(card);
+  text("Bị cắt", {}, card);
+  const r: any = ((await runTool("measure", { id: phone.id })) as any).value;
+  const names = (k: string) => r[k].map((n: any) => n.name);
+  assert.deepEqual(names("low_contrast"), ["Nhạt", "Mờ", "Đen trên đen"]);
+  assert.deepEqual([r.low_contrast[0].ratio, r.low_contrast[0].needed], [2.11, 4.5]);
+  assert.deepEqual(names("text_on_picture"), ["Trên ảnh"]);
+  assert.deepEqual(names("small_targets"), ["Nút Đặt lịch"]);
+  assert.deepEqual(names("small_text"), ["Nhỏ"]);
+  assert.deepEqual(names("sticks_out"), ["Tràn"]);
+  assert.deepEqual(names("cut_text"), ["Bị cắt"]);
+  phone.width = 1440;
+  assert.deepEqual(((await runTool("measure", { id: phone.id })) as any).value.small_targets, []);
+});
+
 test("each layer gets a kind people recognise", () => {
   const image = [{ type: "IMAGE", scaleMode: "FILL" }];
   const kinds: Array<[string, any[], string]> = [

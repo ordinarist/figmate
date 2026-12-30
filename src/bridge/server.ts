@@ -1,9 +1,9 @@
-import { timingSafeEqual } from "node:crypto";
+import { randomUUID, timingSafeEqual } from "node:crypto";
 import { WebSocketServer, type WebSocket } from "ws";
-import type { Chat, ChatMessage, ClaudeStatus, NodeRef, PickedLevel, ToBridge, ToolReply, ToUi, TurnUsage, Update } from "../shared/protocol.ts";
+import type { Chat, ChatMessage, ClaudeStatus, NodeRef, PickedLevel, Point, ToBridge, ToolReply, ToUi, TurnUsage, Update } from "../shared/protocol.ts";
 import { ChatStore } from "./chats.ts";
 import { resolveLevel, type PickLevel } from "./levels.ts";
-import { buildPrompt, withHistory } from "./prompt.ts";
+import { buildPrompt, pointsToFix, unseenReviews, withHistory } from "./prompt.ts";
 import type { CallPlugin } from "./tools.ts";
 import { isLostSession, runTurn, type TurnEvent } from "./turn.ts";
 
@@ -132,8 +132,13 @@ export function startServer({ port, token, version, chatsDir, log = () => {}, on
       if (update?.state === "installing") return refuse("Figmate is updating. Send this again when it has finished.");
       const { id: fileId, store } = file;
       if (turn || running.has(fileId)) return refuse("Claude is busy with another chat in this file. Wait for it, or press Stop.");
-      const current = msg.chatId ? store.get(msg.chatId) : store.create(msg.text, msg.level, msg.effort);
+      const review = msg.review === true;
+      if (review && !msg.nodes.length) return refuse("Select a frame on the canvas first, then send /review again.");
+      const current = msg.chatId ? store.get(msg.chatId) : store.create(review ? `Review ${msg.nodes[0]!.name}` : msg.text, msg.level, msg.effort);
       if (!current) return refuse("This chat is no longer on this computer.");
+      const list = msg.fix && current.messages.find((m) => m.points?.id === msg.fix!.list)?.points;
+      const ticked = msg.fix && Array.isArray(msg.fix.items) ? [...new Set(msg.fix.items)].sort((a, b) => a - b) : [];
+      if (msg.fix && (!list || !ticked.length || !ticked.every((i) => list.items[i]))) return refuse("These points are no longer in this chat. Run the review again.");
 
       const abort = (turn = new AbortController());
       const chatId = current.id;
@@ -143,9 +148,9 @@ export function startServer({ port, token, version, chatsDir, log = () => {}, on
       const thumbs = msg.images.map((i) => i.thumb).filter((t) => typeof t === "string" && t.startsWith("data:image/") && t.length < 60_000);
       const now = () => new Date().toISOString();
       Object.assign(current, { level: msg.level, effort: msg.effort });
-      const question: ChatMessage = { role: "user", text: msg.text, at: now(), ...(nodes.length ? { nodes } : {}), ...(thumbs.length ? { thumbs } : {}) };
+      const question: ChatMessage = { role: "user", text: msg.text, at: now(), ...(review ? { review } : {}), ...(nodes.length ? { nodes } : {}), ...(thumbs.length ? { thumbs } : {}) };
       current.messages.push(question);
-      const answer: ChatMessage = { role: "assistant", text: "", at: now() };
+      const answer: ChatMessage = { role: "assistant", text: "", at: now(), ...(review ? { review } : {}) };
       const save = () => store.save(current);
       const answering = () => { if (!current.messages.includes(answer)) current.messages.push(answer); };
       const fail = (text: string) => {
@@ -156,6 +161,7 @@ export function startServer({ port, token, version, chatsDir, log = () => {}, on
       let gap = false;
       const emit = (e: TurnEvent) => {
         if (e.type === "session") {
+          if (review) return; // thrown away afterwards; the chat keeps its own session
           current.sessionId = e.sessionId;
           store.save(current);
         } else if (e.type === "error") fail(e.text);
@@ -183,6 +189,22 @@ export function startServer({ port, token, version, chatsDir, log = () => {}, on
           send({ type: "conventions_proposed", chatId, text: String(args.text).slice(0, 2000) });
           return { ok: true, value: "Shown to the user. It is saved only if they accept it." };
         }
+        if (name === "show_points") {
+          const items = args.items as Array<Point & { layer_id?: string }>;
+          const ids = [...new Set(items.flatMap((i) => i.layer_id ?? []))];
+          const found = ids.length ? await callFigma(name, { ids }) : null;
+          const nodes = new Map(found?.ok ? ids.map((id, i) => [id, (found.value as Array<NodeRef | null>)[i]]) : []);
+          answer.points = {
+            id: randomUUID(), sent: [],
+            items: items.map(({ severity, title, problem, fix, layer_id }) => {
+              const node = layer_id ? nodes.get(layer_id) : null;
+              return { severity, title, ...(problem ? { problem } : {}), fix, ...(node ? { node } : {}) };
+            }),
+          };
+          step.ok = true;
+          const unknown = ids.filter((id) => !nodes.get(id));
+          return { ok: true, value: { shown: items.length, ...(unknown.length ? { unknown_layers: unknown } : {}) } };
+        }
         if (name === "place_image") {
           const { number, ...rest } = args;
           const known = current.images?.map((i) => i.number) ?? [];
@@ -198,22 +220,27 @@ export function startServer({ port, token, version, chatsDir, log = () => {}, on
       try {
         const attached = msg.images.flatMap((i) => (i.original ? [store.addImage(current, i.original)] : []));
         if (attached.length) question.images = attached.map((i) => i.number);
+        if (list) list.sent = [...new Set([...list.sent, ...ticked])];
         store.save(current);
         chatsChanged();
         send({ type: "turn_started", chatId });
         const stopped = new Promise<null>((resolve) => abort.signal.addEventListener("abort", () => resolve(null), { once: true }));
-        const picked = await resolveLevel(msg.level, current.lastLevel, () => Promise.race([pick(msg.text, nodes, msg.images.length, abort.signal), stopped]));
+        const picked = review
+          ? { level: msg.level === "auto" ? ("balanced" as const) : msg.level, auto: msg.level === "auto" }
+          : await resolveLevel(msg.level, current.lastLevel, () => Promise.race([pick(msg.text, nodes, msg.images.length, abort.signal), stopped]));
         if (abort.signal.aborted) return;
-        current.lastLevel = picked.level;
+        if (!review) current.lastLevel = picked.level;
         send({ type: "turn_level", chatId, ...picked });
-        const plain = buildPrompt(msg.text, nodes, msg.tokens.slice(0, 50), attached, msg.context, store.conventions());
+        const focus = review ? msg.text.replace(/^\s*\/review(?=\s|$)/i, "").trim() : "";
+        const text = review ? `Review the selected layers.${focus ? ` Focus on: ${focus}` : ""}` : msg.text;
+        const plain = (list ? pointsToFix(ticked.map((i) => list.items[i]!)) : "") + buildPrompt(text, nodes, msg.tokens.slice(0, 50), attached, msg.context, store.conventions());
         // Without a Claude session, earlier messages are only in our own copy.
-        const prompt = current.sessionId ? plain : withHistory(plain, past);
-        const input = { chat: current, prompt, images: msg.images, level: picked.level, effort: msg.effort };
+        const prompt = review ? plain : current.sessionId ? unseenReviews(past) + plain : withHistory(plain, past);
+        const input = { chat: review ? { sessionId: null } : current, review, prompt, images: msg.images, level: picked.level, effort: msg.effort };
         try {
           usage = await run(input, call, emit, abort);
         } catch (err) {
-          if (!current.sessionId || !isLostSession(err)) throw err;
+          if (review || !current.sessionId || !isLostSession(err)) throw err;
           current.sessionId = null;
           usage = await run({ ...input, prompt: withHistory(plain, past) }, call, emit, abort);
         }

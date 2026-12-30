@@ -1,7 +1,8 @@
 import type { ToolReply } from "../shared/protocol.ts";
 import { describe, nodeRef } from "./describe.ts";
 import { helpers, rememberClone } from "./build.ts";
-import { walk } from "./layers.ts";
+import { layerRef, walk } from "./layers.ts";
+import { measure } from "./measure.ts";
 
 async function get(id: string): Promise<any> {
   const n = await figma.getNodeByIdAsync(id);
@@ -121,6 +122,20 @@ const tools: Record<string, (a: any) => Promise<{ value?: unknown; image?: strin
     const at = fills.findIndex((f) => f.type === "IMAGE");
     n.fills = at < 0 ? [paint] : fills.map((f, i) => (i === at ? paint : f));
     return { value: { ...value, layer: nodeRef(n) } };
+  },
+  async measure({ id }) {
+    const n = await get(id);
+    if (!("absoluteBoundingBox" in n)) throw new Error(`${n.type} cannot be measured. Use a frame or section.`);
+    return { value: await measure(n) };
+  },
+  /** The bridge keeps the list; this only says which layers it is about. */
+  async show_points({ ids }) {
+    const value = [];
+    for (const id of ids) {
+      const n: any = await figma.getNodeByIdAsync(id);
+      value.push(n && n.type !== "PAGE" ? layerRef(n) : null);
+    }
+    return { value };
   },
   async screenshot({ id }) {
     const n = await get(id);

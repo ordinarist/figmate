@@ -7,6 +7,9 @@
 - Cài bằng một dòng lệnh. Không cần tự cài Node.js, Figmate có bản riêng nên đổi Node của máy không làm nó hỏng.
 - Plugin báo khi có bản mới, bấm **Update** là xong. Chat được giữ nguyên.
 - Bản mới không chạy được thì tự quay về bản cũ.
+- `/review`: một Claude riêng soát bố cục, độ dễ dùng và câu chữ của frame đang chọn. Tương phản, vùng bấm và chữ bị cắt được đo bằng mã.
+- Gợi ý hiện thành danh sách có ô chọn; tích mục cần rồi bấm **Fix**.
+- Câu trả lời hiện được bảng, link web, link tới layer và ảnh xem trước của layer. Chat cũ cũng vậy.
 - `npm run release`: kiểm tra, đóng gói và phát hành bằng một lệnh.
 
 ## 0.2.0 — 2026-12-29

@@ -3,7 +3,7 @@ import { query, type Options, type SDKUserMessage } from "@anthropic-ai/claude-a
 import type { Chat, Effort, ImageInput, PickedLevel, TurnUsage } from "../shared/protocol.ts";
 import { isUuid } from "./chats.ts";
 import { WORK_DIR } from "./config.ts";
-import { SYSTEM_PROMPT } from "./prompt.ts";
+import { REVIEW_PROMPT, SYSTEM_PROMPT } from "./prompt.ts";
 import { figmaTools, type CallPlugin } from "./tools.ts";
 
 export const MODEL = { basic: "haiku", balanced: "sonnet", deep: "opus" } as const satisfies Record<PickedLevel, string>;
@@ -14,6 +14,8 @@ export interface TurnInput {
   images: ImageInput[];
   level: PickedLevel;
   effort: Effort;
+  /** A fresh Claude that only looks: no history, no editing, nothing kept. */
+  review?: boolean;
 }
 
 export type TurnEvent =
@@ -36,18 +38,18 @@ export function buildOptions(input: TurnInput, call: CallPlugin, abort: AbortCon
     abortController: abort,
     cwd: WORK_DIR,
     env: claudeEnv(process.env),
-    systemPrompt: SYSTEM_PROMPT,
+    systemPrompt: input.review ? REVIEW_PROMPT : SYSTEM_PROMPT,
     tools: [], // no shell, no file access
     settingSources: [], // no user skills, hooks, plugins or rules
     strictMcpConfig: true,
-    mcpServers: { figma: figmaTools(call) },
+    mcpServers: { figma: figmaTools(call, input.review) },
     allowedTools: ["mcp__figma__*"],
     permissionMode: "dontAsk",
     includePartialMessages: true,
     model: MODEL[input.level],
     effort: input.effort === "auto" ? "medium" : input.effort,
     maxTurns: 80,
-    ...(isUuid(input.chat.sessionId) ? { resume: input.chat.sessionId } : {}),
+    ...(input.review ? { persistSession: false } : isUuid(input.chat.sessionId) ? { resume: input.chat.sessionId } : {}),
   };
 }
 
@@ -104,7 +106,7 @@ export async function runTurn(input: TurnInput, call: CallPlugin, emit: (e: Turn
           cachedTokens: u.cache_read_input_tokens ?? 0,
           outputTokens: u.output_tokens,
         };
-        if (m.subtype === "error_max_turns") fail("This was too long, so it paused. Send “continue” to carry on.");
+        if (m.subtype === "error_max_turns") fail(input.review ? "This was too much to review at once. Select a smaller part and try again." : "This was too long, so it paused. Send “continue” to carry on.");
         else if (m.subtype !== "success") fail(explain(m.errors.join("; ") || m.subtype));
         else if (m.is_error) fail(explain(m.result));
       }

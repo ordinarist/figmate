@@ -46,6 +46,8 @@ Select a frame and say what you want, for example "Make a 390px mobile version".
 - **Layers:** selected layers appear above the message box. Pin one to keep it when you select something else.
 - **Shortcuts:** type `@` for a layer, `{` for a variable or style, `/` for a command.
 - **Images:** paste or drag up to 5 into the message. Claude can look at them and place them in the design.
+- **Review:** select a frame and send `/review`. Add words to narrow it, such as `/review for older people`. A separate Claude that can look but not edit checks the layout, ease of use and text.
+- **Fix suggestions:** suggestions come as a list. Tick the ones you want and press **Fix**. Click a layer name to go to it.
 - **AI level:** the button under the message box sets it for the next message.
   - **Auto** picks a level for each message, and never moves down within a chat.
   - **Basic (Haiku)** is for text, colour and spacing.

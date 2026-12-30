@@ -27,6 +27,8 @@ let chat: Chat | null = null;
 let running: string | null = null;
 /** The turn this window started; "new" until the bridge names its chat. */
 let mine: string | null = null;
+/** What to do before the message in the box can be sent. Gone once it is. */
+let hint: HTMLElement | null = null;
 /** The message on its way, until the bridge takes it. */
 let sent: { draft: Draft; el: HTMLElement } | null = null;
 /** Levels chosen here: for the next message of each chat, and for new chats. */
@@ -47,8 +49,19 @@ const toFigma = (m: unknown) => parent.postMessage({ pluginMessage: m }, "*");
 const toBridge = (m: ToBridge) => { if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(m)); };
 const goto = (id: string) => toFigma({ type: "goto", id });
 
-const view = chatView($("log"), { goto, quick: (text) => box.fill(text) });
-const box = composer({ send, stop: () => toBridge({ type: "stop" }), goto, search: (m) => toFigma({ type: "search", ...m }), conventions: () => editNotes(conventions), error: (text) => view.add({ role: "error", text, at: "" }) });
+const view = chatView($("log"), {
+  goto,
+  quick: (text) => box.fill(text),
+  openUrl: (url) => toFigma({ type: "open_url", url }),
+  layerInfo: (ids) => toFigma({ type: "layer_info", ids }),
+  preview: (id) => toFigma({ type: "preview", id }),
+  fix: (points, items) => {
+    const chosen = items.map((i) => points.items[i]!);
+    const nodes = [...new Map(chosen.flatMap((p) => (p.node ? [[p.node.id, p.node] as const] : []))).values()];
+    send({ text: `Fix ${chosen.length === 1 ? "this" : "these"}:\n${chosen.map((p) => `• ${p.title}`).join("\n")}`, nodes, tokens: [], images: [], fix: { list: points.id, items } });
+  },
+});
+const box = composer({ send, stop: () => toBridge({ type: "stop" }), goto, search: (m) => toFigma({ type: "search", ...m }), conventions: () => editNotes(conventions), error: (text) => { hint?.remove(); hint = view.add({ role: "error", text, at: "" }); } });
 const notes = notesPanel($("notes"), { save: (text) => toBridge({ type: "conventions_save", text }), close: () => go(from) });
 const level = picker($("levels"), (prefs) => {
   lastChoice = prefs;
@@ -93,7 +106,9 @@ function refresh() {
   const updating = update?.state === "installing";
   drawUpdate(health.connected || updating ? update : null, busy, __VERSION__);
   const here = mine !== null && (mine === "new" || mine === chat?.id);
-  box.setState(here ? "mine" : busy || updating || !health.connected || !context || !fileId ? "blocked" : "ready");
+  const open = !busy && !updating && health.connected && !!context && !!fileId;
+  box.setState(here ? "mine" : open ? "ready" : "blocked");
+  view.setReady(open);
   $("note").textContent = here ? "Claude is working…" : busy ? running === chat?.id ? "Claude is working in another window" : "Claude is working in another chat" : "";
   list.update({ items, running, current: chat?.id ?? null });
 }
@@ -120,6 +135,7 @@ function show(next: Chat | null) {
 function send(d: Draft): boolean {
   if (!context || mine !== null || ws?.readyState !== WebSocket.OPEN) return false;
   proposed = null;
+  hint?.remove();
   mine = chat?.id ?? "new";
   toFigma({ type: "turn_start" });
   const el = view.add({ role: "user", text: d.text, at: "", thumbs: d.images.map((i) => i.thumb), ...(d.nodes.length ? { nodes: d.nodes } : {}) });
@@ -172,11 +188,12 @@ function onBridge(m: ToUi) {
       const back = sent;
       sent = null;
       if (mine !== null) endTurn(null);
-      if (back) { back.el.remove(); box.restore(back.draft); }
+      if (back) { back.el.remove(); if (!back.draft.fix) box.restore(back.draft); }
       view.add({ role: "error", text: m.text, at: "" });
       break;
     }
     case "turn_started":
+      if (sent?.draft.fix) view.markSent(sent.draft.fix.list, sent.draft.fix.items);
       sent = null;
       if (mine === "new") {
         const { level: l, effort } = level.value;
@@ -238,6 +255,10 @@ window.onmessage = (e: MessageEvent) => {
     case "goto_failed":
       box.gone(m.id);
       return view.gone(m.id);
+    case "layer_info":
+      return view.layerInfo(m.id, m.node);
+    case "preview":
+      return view.preview(m.id, m.data);
     case "new_frames":
       if (!m.chatId || !m.frames.length) return;
       toBridge({ type: "turn_frames", chatId: m.chatId, frames: m.frames });

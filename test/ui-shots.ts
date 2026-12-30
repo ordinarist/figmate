@@ -17,6 +17,7 @@ const token = "d".repeat(64);
 
 let login = "ok";
 let release = () => {};
+const fixes: string[] = [];
 let newest: string | null = null;
 let failInstall = (_: Error) => {};
 const placed: any[] = [];
@@ -26,6 +27,18 @@ const wss = startServer({
   updates: { check: async () => newest, install: () => new Promise((_, no) => { failInstall = no; }) },
   pick: async () => "deep",
   run: async (i, call, emit) => {
+    if (i.review) {
+      const { nodes }: any = ((await call("find_nodes", { query: "" })) as any).value;
+      const id = (name: string) => nodes.find((n: any) => n.name === name).id;
+      await call("show_points", { items: [
+        { severity: "high", title: "Chữ trắng trên ảnh khó đọc", problem: "Tương phản khoảng 2.1, nên từ 4.5 trở lên.", fix: "Phủ lớp đen 40% lên ảnh phía sau tiêu đề.", layer_id: id("Tiêu đề") },
+        { severity: "medium", title: "Nút cao 32, khó bấm bằng ngón tay", fix: "Tăng chiều cao nút lên 44.", layer_id: id("Nút") },
+        { severity: "low", title: "Lề 16 ở đây, nơi khác 20", fix: "Đổi lề hai bên thành 20." },
+      ] });
+      emit({ type: "text", text: `Bố cục rõ, nên sửa phần chữ trên ảnh trước.\n\n| Section | Lề | Cỡ tiêu đề |\n|---|---|---|\n| [Trang chủ](layer:${id("Trang chủ")}) | 20 | **28** |\n| Dịch vụ chăm sóc tại nhà | 16 | 24 |\n\n![Tiêu đề](layer:${id("Tiêu đề")})\n\nXem [chuẩn tương phản](https://www.w3.org/TR/WCAG22/) và [layer cũ](layer:9:9).` });
+      return { seconds: 30, toolCalls: 2, inputTokens: 1, cachedTokens: 1, outputTokens: 1 };
+    }
+    fixes.push(i.prompt);
     emit({ type: "session", sessionId: crypto.randomUUID() });
     emit({ type: "text", text: "Mình xem frame gốc trước." });
     emit({ type: "text_break" });
@@ -57,6 +70,8 @@ const host = await bundle(`
   figma.clientStorage = { getAsync: async (k) => store[k], setAsync: async (k, v) => { store[k] = v; } };
   figma.on = (name, f) => { events[name] = f; };
   figma.commitUndo = () => {};
+  FakeNode.prototype.exportAsync = async () => { const c = document.createElement("canvas"); c.width = 320; c.height = 180; const g = c.getContext("2d"); g.fillStyle = "#7a9cc6"; g.fillRect(0, 0, 320, 180); g.fillStyle = "#fff"; g.font = "24px sans-serif"; g.fillText("Tiêu đề", 20, 90); return c.toDataURL().split(",")[1]; };
+  figma.base64Encode = (b) => b;
   figma.openExternal = (url) => { window.opened = url; };
   figma.base64Decode = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
   figma.createImage = (b) => ({ hash: "h" + b.length, getSizeAsync: async () => { const i = await createImageBitmap(new Blob([b])); return { width: i.width, height: i.height }; } });
@@ -279,6 +294,39 @@ await new Promise((r) => setTimeout(r, 200));
 release();
 await wait(`$("#log").textContent.includes("cửa sổ kia") && !$("#send").disabled`);
 await run(`$("#input").value = ""; other.close()`);
+
+// A review: needs a layer, shows points to tick, a table, links and a picture.
+await click("#new");
+await run(`select([])`);
+await type("/rev");
+await wait(`!$("#names").hidden`);
+await key("Enter");
+assert.equal(await run(`$("#input").value`), "/review ");
+await key("Enter");
+await wait(`$(".error")?.textContent.includes("Select a frame")`);
+assert.equal(await run(`$("#input").value`), "/review ");
+await run(`select(["hero"])`);
+await wait(`$(".chip")`);
+await key("Enter");
+await wait(`!$(".error") && $(".points") && $(".table") && $(".preview img") && $(".bot .ref:disabled")`);
+assert.equal(await run(`$(".points .primary").textContent + d.querySelectorAll(".point input:checked").length`), "Fix 1 selected1");
+await run(`$("#log").scrollTop = 0`);
+await shot("22-soat");
+await run(`$("#log").scrollTop = 9999`);
+await shot("23-bang-link-anh");
+await click(".url");
+assert.equal(await run(`opened`), "https://www.w3.org/TR/WCAG22/");
+await run(`d.querySelectorAll(".point input")[2].click()`);
+await click(".points .primary");
+await wait(`d.querySelectorAll(".point.sent").length === 2 && $(".to-frame")`);
+assert.match(fixes.at(-1)!, /<points_to_fix>[^]*Phủ lớp đen 40%[^]*Đổi lề hai bên/);
+assert.doesNotMatch(/<points_to_fix>[^]*<\/points_to_fix>/.exec(fixes.at(-1)!)![0], /Tăng chiều cao/);
+await click("#back");
+await run(`d.querySelector(".row .open").click()`);
+await wait(`d.querySelectorAll(".point.sent").length === 2 && d.querySelectorAll(".point input:disabled").length === 2`);
+await run(`document.querySelector("iframe").style.cssText = "width:320px;height:640px"; $("#log").scrollTop = 0`);
+await shot("24-da-gui-sua");
+await run(`document.querySelector("iframe").style.cssText = "width:400px;height:640px"`);
 
 // A newer version: offered, installing (no messages meanwhile), and failed.
 assert.equal(await run(`$("#update").hidden`), true);

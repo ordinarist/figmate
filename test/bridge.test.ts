@@ -463,3 +463,74 @@ test("an update is offered, waits for running turns, and takes no new messages m
   b.ws.close();
   wss.close();
 });
+
+const points = [
+  { severity: "high", title: "Chữ khó đọc", problem: "Tương phản 2.1", fix: "Làm tối ảnh", layer_id: "1:2" },
+  { severity: "low", title: "Lề <lệch>", fix: "Đổi lề thành 20", layer_id: "9:9" },
+];
+const plugin = (c: Awaited<ReturnType<typeof join1>>) => c.ws.on("message", (raw) => {
+  const m = JSON.parse(String(raw));
+  if (m.type === "tool_call") c.send({ type: "tool_result", id: m.id, reply: { ok: true, value: m.args.ids.map((id: string) => (id === "1:2" ? { id, name: "Tiêu đề", type: "TEXT", kind: "text" } : null)) } });
+});
+const frame = { id: "1:1", name: "Trang chủ", type: "FRAME" };
+
+test("a review is a separate, unsaved Claude run, and its points can be sent to be fixed", async () => {
+  const seen: any[] = [];
+  const { wss, url } = await open({
+    pick: async () => "deep",
+    run: async (i, call, emit) => {
+      seen.push({ session: i.chat.sessionId, review: !!i.review, level: i.level, prompt: i.prompt });
+      emit({ type: "session", sessionId: randomUUID() });
+      if (i.review) assert.match(JSON.stringify(await call("show_points", { items: points })), /9:9/, "Claude hears which layer is unknown");
+      emit({ type: "text", text: "ok" });
+      return null;
+    },
+  });
+  const c = await join1(url, randomUUID());
+  plugin(c);
+  c.send(say("/review", null, { review: true, level: "auto" }));
+  assert.match((await c.until("refused")).text, /Select/);
+  c.send(say("/review cho người lớn tuổi", null, { review: true, level: "auto", nodes: [frame] }));
+  const { chatId, message } = await c.until("turn_done");
+  assert.deepEqual(message.points.items.map((p: any) => [p.severity, p.title, p.node?.name]), [["high", "Chữ khó đọc", "Tiêu đề"], ["low", "Lề <lệch>", undefined]]);
+  assert.match((await c.until("chats")).items[0].title, /Trang chủ/);
+  c.send({ type: "chat_open", chatId });
+  const { chat } = await c.until("chat_opened");
+  assert.deepEqual([chat.sessionId, chat.lastLevel], [null, null]);
+
+  c.send(say("Fix", chatId, { fix: { list: message.points.id, items: [7] } }));
+  await c.until("refused");
+  c.send(say("Fix", chatId, { fix: { list: message.points.id, items: [1] } }));
+  await c.until("turn_done");
+  c.send(say("/review", chatId, { review: true, nodes: [frame] }));
+  await c.until("turn_done");
+  c.send(say("vì sao?", chatId));
+  await c.until("turn_done");
+  const [first, fix, second, ask] = seen;
+  assert.deepEqual([first.session, first.review, first.level], [null, true, "balanced"]);
+  assert.match(first.prompt, /cho người lớn tuổi/);
+  assert.doesNotMatch(first.prompt, /\/review/);
+  assert.equal(fix.review, false);
+  assert.match(fix.prompt, /<points_to_fix>[^]*Lề &lt;lệch&gt;[^]*Đổi lề thành 20[^]*<\/points_to_fix>/);
+  assert.doesNotMatch(/<points_to_fix>[^]*<\/points_to_fix>/.exec(fix.prompt)![0], /Làm tối ảnh/);
+  assert.equal(second.session, null);
+  assert.doesNotMatch(second.prompt, /earlier_conversation|review_shown/);
+  assert.ok(ask.session);
+  assert.match(ask.prompt, /<review_shown_to_user>[^]*Làm tối ảnh/);
+  c.send({ type: "chat_open", chatId });
+  const end = await c.until("chat_opened");
+  assert.deepEqual(end.chat.messages.filter((m: any) => m.points).map((m: any) => m.points.sent), [[1], []]);
+  c.ws.close();
+  wss.close();
+});
+
+test("a review can only read the design", () => {
+  const input = { chat: { sessionId: randomUUID() }, prompt: "", images: [], level: "balanced" as const, effort: "auto" as const };
+  const names = (o: any) => Object.keys(o.mcpServers.figma.instance._registeredTools).sort();
+  const review = buildOptions({ ...input, review: true }, async () => ({ ok: true, value: 1 }), new AbortController());
+  assert.deepEqual(names(review), ["find_nodes", "get_selection", "list_tokens", "measure", "read_node", "screenshot", "show_points"]);
+  assert.deepEqual([review.persistSession, review.resume, review.tools], [false, undefined, []]);
+  const normal = buildOptions(input, async () => ({ ok: true, value: 1 }), new AbortController());
+  assert.ok(names(normal).includes("run_figma_code") && names(normal).includes("show_points"));
+  assert.equal(normal.resume, input.chat.sessionId);
+});

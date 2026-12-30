@@ -71,7 +71,7 @@ const build = async () => {
   const r = await s.say("Nhân đôi frame này thành bản mobile 390px, xếp hai cột thành dọc, lề 16, khoảng cách 24. Đây là file thử, ảnh chụp chỉ có 1 pixel nên không cần chụp.");
   line("Dựng bản mobile (Auto)", r);
   s.close();
-  const copy = page.children.find((c) => c !== hero && c !== gallery)!;
+  const copy = page.children.find((c) => c !== hero && c.children.length === hero.children.length && c.name !== "Đặt lịch / Mobile")!;
   assert.deepEqual([copy.width, copy.layoutMode, copy.paddingLeft, copy.itemSpacing], [390, "VERTICAL", 16, 24]);
   assert.deepEqual([hero.width, hero.layoutMode, hero.children.length], [1440, "HORIZONTAL", 2]);
 };
@@ -111,10 +111,48 @@ const place = async () => {
   assert.equal(photo.fills[0].type, "IMAGE");
   s.close();
 };
+const review = async () => {
+  const phone: any = new FakeNode("FRAME", "Đặt lịch / Mobile", { x: 9000, width: 390, height: 500, fills: [{ type: "SOLID", color: { r: 1, g: 1, b: 1 } }] });
+  page.appendChild(phone);
+  const text = (name: string, characters: string, props = {}) => { const t: any = new FakeNode("TEXT", name, { x: 20, width: 350, height: 24, characters, fontSize: 16, fontWeight: 400, fontName: { family: "Inter", style: "Regular" }, lineHeight: { unit: "AUTO" }, textAlignHorizontal: "LEFT", textAutoResize: "HEIGHT", fills: [{ type: "SOLID", color: { r: 0, g: 0, b: 0 } }], getRangeAllFontNames: () => [{ family: "Inter", style: "Regular" }], ...props }); phone.appendChild(t); return t; };
+  text("Tiêu đề", "Đặt lịch khám tại nhà", { y: 40, fontSize: 28 });
+  const pale = text("Mô tả", "Bác sĩ đến tận nơi trong ngày", { y: 100, fills: [{ type: "SOLID", color: { r: 0.8, g: 0.8, b: 0.8 } }] });
+  text("Ghi chú", "Vui lòng để lại số điện thoai để được tư vấn", { y: 140 });
+  const button: any = new FakeNode("FRAME", "Nút Đặt lịch", { x: 20, y: 200, width: 350, height: 28, fills: [{ type: "SOLID", color: { r: 0, g: 0.3, b: 0.7 } }] });
+  phone.appendChild(button);
+  const before = JSON.stringify([pale.fills, button.height]);
+  const nodes = [{ id: phone.id, name: phone.name, type: "FRAME", width: 390, height: 500 }];
+  const note = "Đây là file thử, ảnh chụp chỉ có 1 pixel nên không cần chụp.";
+  const s = await session(randomUUID());
+  const r = await s.say(`/review ${note}`, { review: true, nodes });
+  line("Soát (Auto)", r);
+  for (const p of r.points.items) console.log(`  [${p.severity}] ${p.title} — ${p.fix} (${p.node?.name ?? "không gắn layer"})`);
+  assert.equal(JSON.stringify([pale.fills, button.height]), before, "a review must not edit");
+  const low = r.points.items.findIndex((p: any) => p.node?.id === button.id && /4[4-9]/.test(p.fix));
+  assert.ok(low >= 0, "the low button is found");
+  const about = (id: string) => r.points.items.findIndex((p: any) => p.node?.id === id);
+  assert.ok(about(pale.id) >= 0);
+  assert.match(JSON.stringify(r.points), /thoại/);
+  const fixed = await s.say("Fix this", { chatId: r.chatId, level: "balanced", nodes, fix: { list: r.points.id, items: [low] } });
+  line("Sửa mục đã tích", fixed);
+  assert.ok(button.height >= 44);
+  assert.equal(pale.fills[0].color.r, 0.8, "only the ticked point is fixed");
+  s.close();
+};
+const ask = async () => {
+  const s = await session(randomUUID());
+  const r = await s.say("Frame này nên cải thiện gì? Đây là file thử, ảnh chụp chỉ có 1 pixel nên không cần chụp.", { level: "balanced" });
+  line("Hỏi thường cũng ra danh sách", r);
+  assert.ok(r.points?.items.length);
+  s.close();
+};
 const small = async () => {
   const level = await pickWithHaiku("đổi chữ nút này thành Mua ngay", [{ id: "1", name: "Nút", type: "TEXT", width: 80, height: 20 }], 0, new AbortController().signal);
   console.log("\nAuto cho việc nhỏ:", level);
 };
-const results = await Promise.allSettled([build(), remember(), see(), place(), small()]);
+// npm run test:live -- review ask   runs only those
+const checks: Record<string, () => Promise<void>> = { build, remember, see, place, review, ask, small };
+const chosen = process.argv.slice(2);
+const results = await Promise.allSettled(Object.entries(checks).filter(([name]) => !chosen.length || chosen.includes(name)).map(([, check]) => check()));
 for (const r of results) if (r.status === "rejected") console.error("\nHỎNG", r.reason);
 process.exit(results.every((r) => r.status === "fulfilled") ? 0 : 1);

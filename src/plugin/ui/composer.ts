@@ -9,11 +9,12 @@ import { chipText, contextNodes, insert, keyAction, kindOf, summarize, trigger, 
 
 interface Option { word: string; icon: Node; text: string; hint?: string; pick?: () => void }
 
-export interface Draft { text: string; nodes: NodeRef[]; tokens: TokenRef[]; images: ImageInput[] }
+export interface Draft { text: string; nodes: NodeRef[]; tokens: TokenRef[]; images: ImageInput[]; review?: boolean; fix?: { list: string; items: number[] } }
 
 const COMMANDS = [
-  { name: "mobile", hint: "Make a 390px mobile version" },
-  { name: "rules", hint: "Edit the design rules of this file" },
+  { name: "mobile", word: "Make a 390px mobile version of this frame", hint: "Make a 390px mobile version" },
+  { name: "review", word: "/review", hint: "Find what to improve. Add a focus if you like" },
+  { name: "rules", word: "", hint: "Edit the design rules of this file" },
 ];
 
 export function composer(on: {
@@ -115,7 +116,7 @@ export function composer(on: {
     if (t.char === "/") {
       const q = fold(t.query);
       return show(COMMANDS.filter((c) => c.name.startsWith(q)).map((c) => ({
-        word: c.name === "mobile" ? "Make a 390px mobile version of this frame" : "",
+        word: c.word,
         icon: h("i", { class: "kind" }, "/"), text: `/${c.name}`, hint: c.hint,
         pick: c.name === "rules" ? () => { input.value = input.value.trimStart(); on.conventions(); } : undefined,
       })));
@@ -134,7 +135,10 @@ export function composer(on: {
     const text = input.value.trim();
     const images = tray!.get();
     if (state !== "ready" || (!text && !images.length)) return;
-    if (!on.send({ text: text || "Look at this image.", images, nodes: contextNodes(pinned, loose()), tokens: usedTokens(text, tokens) })) return;
+    const nodes = contextNodes(pinned, loose());
+    const review = /^\/review(\s|$)/i.test(text);
+    if (review && !nodes.length) return on.error("Select a frame on the canvas first, then send /review again.");
+    if (!on.send({ text: text || "Look at this image.", images, nodes, tokens: usedTokens(text, tokens), ...(review ? { review } : {}) })) return;
     input.value = "";
     tokens = [];
     tray!.set([]);

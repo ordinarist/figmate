@@ -1,12 +1,14 @@
 // The conversation on screen.
-import type { Chat, ChatMessage, NodeRef } from "../../shared/protocol.ts";
+import type { Chat, ChatMessage, NodeRef, Points } from "../../shared/protocol.ts";
 import { markdown } from "../markdown.ts";
 import { h } from "./dom.ts";
+import { pointsList } from "./points.ts";
 import { chipText, kindOf, usedLine } from "./text.ts";
 
 const STEP: Record<string, string> = {
   get_selection: "Look at the selection", read_node: "Read layers", find_nodes: "Find layers", list_tokens: "Read variables and styles",
   clone_frame: "Duplicate frame", run_figma_code: "Edit design", screenshot: "Check a screenshot", propose_conventions: "Suggest file rules", place_image: "Add your image",
+  measure: "Measure contrast and sizes", show_points: "List the suggestions",
 };
 export const stepText = (name: string) => STEP[name] ?? name;
 
@@ -14,9 +16,25 @@ export function kindIcon(n: NodeRef): HTMLElement {
   return h("i", { class: `kind ${n.kind ?? "shape"}`, "aria-hidden": "true" }, kindOf(n).icon);
 }
 
-export function chatView(log: HTMLElement, on: { goto: (id: string) => void; quick: (text: string) => void }) {
+export function chatView(log: HTMLElement, on: {
+  goto: (id: string) => void; quick: (text: string) => void; openUrl: (url: string) => void; layerInfo: (ids: string[]) => void; preview: (id: string) => void; fix: (list: Points, items: number[]) => void;
+}) {
   type Live = { parts: HTMLElement[]; bubble: { el: HTMLElement; text: string } | null; steps: Map<number, HTMLElement> };
   let live = null as Live | null;
+  let ready = false;
+  const lists = new Map<string, ReturnType<typeof pointsList>>();
+
+  // Links inside an answer.
+  log.addEventListener("click", (e) => {
+    const b = (e.target as HTMLElement).closest<HTMLElement>(".bot [data-url], .bot [data-node]");
+    if (b?.dataset.url) on.openUrl(b.dataset.url);
+    else if (b) on.goto(b.dataset.node!);
+  });
+  // A picture is taken only when it scrolls into view, because exporting costs Figma time.
+  const seen = new IntersectionObserver((entries) => {
+    for (const { isIntersecting, target } of entries) if (isIntersecting) { seen.unobserve(target); on.preview((target as HTMLElement).dataset.node!); }
+  }, { root: log });
+  const withId = (id: string, cls = "") => [...log.querySelectorAll<HTMLButtonElement>(`${cls}[data-node]`)].filter((el) => el.dataset.node === id);
 
   const keepEnd = (change: () => void) => {
     const stick = log.scrollHeight - log.scrollTop - log.clientHeight < 80;
@@ -42,11 +60,17 @@ export function chatView(log: HTMLElement, on: { goto: (id: string) => void; qui
     }
     const body = h("div", { class: "bot" });
     body.innerHTML = markdown(m.text);
+    const ids = [...body.querySelectorAll<HTMLElement>("[data-node]")].map((el) => el.dataset.node!);
+    if (ids.length) queueMicrotask(() => on.layerInfo([...new Set(ids)])); // by then the message is on screen
+    body.querySelectorAll(".preview").forEach((el) => seen.observe(el));
+    const list = m.points && pointsList(m.points, { layer: (n) => layerButton(n, chipText(n), "ref"), fix: (items) => on.fix(m.points!, items) });
+    if (list) { list.setReady(ready); lists.set(m.points!.id, list); }
     const bad = m.steps?.filter((s) => !s.ok).length ?? 0;
     return h("div", { class: "answer" },
       m.steps?.length && h("details", { class: "steps" },
         h("summary", {}, `${m.steps.length} action${m.steps.length === 1 ? "" : "s"}${bad ? `, ${bad} failed` : ""}`),
         ...m.steps.map((s) => h("div", { class: s.ok ? "step" : "step bad" }, `${s.ok ? "✓" : "!"} ${stepText(s.text)}`))),
+      list?.el,
       body,
       m.frames?.length && h("div", { class: "frames" }, ...m.frames.map((f) => layerButton(f, `Go to ${f.name}`, "to-frame"))),
       m.used && h("div", { class: "meta" }, usedLine(m.used)),
@@ -62,6 +86,8 @@ export function chatView(log: HTMLElement, on: { goto: (id: string) => void; qui
   return {
     show(chat: Chat | null, running: boolean) {
       live = null;
+      seen.disconnect();
+      lists.clear();
       log.replaceChildren();
       if (!chat?.messages.length) {
         log.append(h("div", { class: "empty" },
@@ -69,7 +95,7 @@ export function chatView(log: HTMLElement, on: { goto: (id: string) => void; qui
           h("p", { class: "tagline" }, "From Conversation to Creation"),
           h("p", {}, "Select a frame on the canvas, then say what you need."),
           h("button", { onclick: () => on.quick("Make a 390px mobile version of this frame") }, "Make a mobile version"),
-          h("button", { onclick: () => on.quick("What should be improved in this frame?") }, "Ask about this frame")));
+          h("button", { onclick: () => on.quick("/review ") }, "Review this frame")));
         return;
       }
       const last = chat.messages[chat.messages.length - 1]!;
@@ -111,7 +137,22 @@ export function chatView(log: HTMLElement, on: { goto: (id: string) => void; qui
       });
     },
     gone(id: string) {
-      for (const el of log.querySelectorAll<HTMLButtonElement>("[data-node]")) if (el.dataset.node === id) { el.disabled = true; el.dataset.tip = "This layer is no longer in the file"; }
+      for (const el of withId(id)) { el.disabled = true; el.dataset.tip = "This layer is no longer in the file"; }
     },
+    layerInfo(id: string, n: NodeRef | null) {
+      if (!n) return this.gone(id);
+      for (const el of withId(id, ".bot .ref")) {
+        el.querySelector(".kind")?.replaceWith(kindIcon(n));
+        el.dataset.tip = `${kindOf(n).label}: ${n.name}. Click to show it`;
+      }
+    },
+    preview(id: string, data: string | null) {
+      for (const el of withId(id, ".preview")) {
+        if (data) keepEnd(() => el.replaceChildren(h("img", { src: `data:image/png;base64,${data}`, alt: el.textContent ?? "" })));
+        else el.classList.add("none");
+      }
+    },
+    setReady(on: boolean) { ready = on; for (const l of lists.values()) l.setReady(on); },
+    markSent(list: string, items: number[]) { lists.get(list)?.markSent(items); },
   };
 }

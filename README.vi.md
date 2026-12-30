@@ -46,6 +46,8 @@ Chọn một frame rồi nhắn điều bạn muốn, ví dụ "Làm bản mobil
 - **Layer:** layer đang chọn hiện phía trên ô chat. Bấm ghim để giữ lại khi chọn chỗ khác.
 - **Gõ tắt:** `@` để tìm layer, `{` để tìm variable hoặc style, `/` để xem lệnh. Tìm không cần dấu.
 - **Ảnh:** dán hoặc kéo tối đa 5 ảnh vào tin nhắn. Claude xem được ảnh và đặt được vào thiết kế.
+- **Soát thiết kế:** chọn frame rồi gửi `/review`. Viết thêm để tập trung vào một việc, ví dụ `/review cho người lớn tuổi`. Một Claude riêng, chỉ được xem chứ không được sửa, sẽ tìm lỗi về bố cục, độ dễ dùng và câu chữ.
+- **Sửa theo gợi ý:** gợi ý hiện thành danh sách. Tích các mục cần rồi bấm **Fix**. Bấm tên layer để tới đúng chỗ.
 - **Mức AI:** nút dưới ô chat đổi mức cho tin nhắn kế tiếp.
   - **Auto** tự chọn mức cho từng tin nhắn, và không hạ mức trong cùng một chat.
   - **Basic (Haiku)** hợp với sửa chữ, màu, khoảng cách.

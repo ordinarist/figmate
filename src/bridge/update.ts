@@ -5,7 +5,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { HOME_DIR } from "./config.ts";
 
-const LATEST = "https://api.github.com/repos/ordinarist/figmate/releases/latest";
+const LATEST = "https://github.com/ordinarist/figmate/releases/latest";
 const MINUTE = 60_000, HOUR = 60 * MINUTE;
 
 /** The version in a release tag if it is higher than ours. Anything but vX.Y.Z is ignored. */
@@ -17,11 +17,12 @@ export function newer(tag: unknown, current: string): string | null {
   return i >= 0 && a[i]! > b[i]! ? version : null;
 }
 
-/** Nothing about the user or the computer is sent. */
+/** Read from where the page redirects to: GitHub's API refuses shared addresses (VPN, iCloud Private Relay) after 60 questions an hour. Nothing about the user or the computer is sent. */
 export async function latestTag(): Promise<unknown> {
-  const r = await fetch(LATEST, { headers: { accept: "application/vnd.github+json", "user-agent": "figmate" }, signal: AbortSignal.timeout(10_000) });
-  if (!r.ok) throw new Error(`GitHub ${r.status}`);
-  return ((await r.json()) as { tag_name?: unknown }).tag_name;
+  const r = await fetch(LATEST, { method: "HEAD", redirect: "manual", headers: { "user-agent": "figmate" }, signal: AbortSignal.timeout(10_000) });
+  const tag = /\/releases\/tag\/([^/]+)$/.exec(r.headers.get("location") ?? "")?.[1];
+  if (!tag) throw new Error(`GitHub ${r.status}`);
+  return tag;
 }
 
 /** byHand: the user pressed "Check again". */

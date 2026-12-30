@@ -128,7 +128,9 @@ export function composer(on: {
 
   const grow = () => {
     input.style.height = "auto";
+    input.style.overflowY = "hidden"; // a scrollbar would narrow the text while it is measured
     input.style.height = `${Math.min(160, Math.max(56, input.scrollHeight + 2))}px`;
+    if (input.scrollHeight > input.clientHeight) input.style.overflowY = "auto";
   };
 
   function submit() {

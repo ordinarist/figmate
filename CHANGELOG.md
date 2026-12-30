@@ -2,6 +2,12 @@
 
 Đánh số theo SemVer. Số phiên bản nằm ở `package.json`, mỗi bản phát hành có tag `vX.Y.Z`.
 
+## 0.3.1 — 2026-12-30
+
+- Thanh cuộn mảnh và nhạt, đậm lên khi rê chuột vào, hợp cả nền sáng và nền tối.
+- Nội dung không còn bị đẩy sang trái khi thanh cuộn xuất hiện.
+- Vẫn báo được bản mới khi dùng VPN hoặc iCloud Private Relay (trước đây GitHub có thể từ chối trả lời).
+
 ## 0.3.0 — 2026-12-30
 
 - Cài bằng một dòng lệnh. Không cần tự cài Node.js, Figmate có bản riêng nên đổi Node của máy không làm nó hỏng.

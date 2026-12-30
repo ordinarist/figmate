@@ -139,5 +139,5 @@ export function figmaTools(call: CallPlugin, readOnly = false) {
       ro,
     ),
   ];
-  return createSdkMcpServer({ name: "figma", version: "0.3.0", alwaysLoad: true, tools: readOnly ? reading : [...reading, ...editing] });
+  return createSdkMcpServer({ name: "figma", version: "0.3.1", alwaysLoad: true, tools: readOnly ? reading : [...reading, ...editing] });
 }

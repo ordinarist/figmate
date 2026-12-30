@@ -84,7 +84,7 @@ const host = await bundle(`
 `);
 writeFileSync(join(out, "dist", "host.html"), `<!doctype html><meta charset=utf-8><style>body{margin:0;background:#888}iframe{border:0;display:block}</style><iframe></iframe><script>${host}\n${readFileSync(join(out, "dist", "code.js"), "utf8")}</script>`);
 
-const chrome = spawn("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${mkdtempSync(join(tmpdir(), "fcr-chrome-"))}`, "--no-first-run", "--allow-file-access-from-files", "--hide-scrollbars", "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
+const chrome = spawn("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${mkdtempSync(join(tmpdir(), "fcr-chrome-"))}`, "--no-first-run", "--allow-file-access-from-files", "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
 process.on("exit", () => chrome.kill());
 const fail = setTimeout(() => { console.error("quá 50 giây"); process.exit(1); }, 50_000);
 let err = "";
@@ -311,7 +311,22 @@ await key("Enter");
 await wait(`!$(".error") && $(".points") && $(".table") && $(".preview img") && $(".bot .ref:disabled")`);
 assert.equal(await run(`$(".points .primary").textContent + d.querySelectorAll(".point input:checked").length`), "Fix 1 selected1");
 await run(`$("#log").scrollTop = 0`);
+// Scrollbars: slim but visible, in space that is always kept for them.
+const thumb = async () => { // is anything painted in the scrollbar's strip?
+  const clip = await run(`(({ right, top }) => ({ x: right - 10, y: top + 4, width: 10, height: 24, scale: 1 }))($("#log").getBoundingClientRect())`);
+  const { data } = await cmd("Page.captureScreenshot", { format: "png", clip });
+  return run(`(async () => { const i = await createImageBitmap(await (await fetch("data:image/png;base64,${data}")).blob()); const c = d.createElement("canvas"); c.width = i.width; c.height = i.height; const g = c.getContext("2d"); g.drawImage(i, 0, 0); const p = g.getImageData(0, 0, i.width, i.height).data; return p.some((v, n) => v !== p[n % 4]); })()`);
+};
+assert.equal(await run(`$("#log").scrollHeight > $("#log").clientHeight && $("#log").offsetWidth - $("#log").clientWidth`), 10);
+assert.equal(await thumb(), true);
 await shot("22-soat");
+await type(Array.from({ length: 3 }, (_, i) => "dòng " + i).join("\n"));
+assert.equal(await run(`$("#input").offsetWidth - $("#input").clientWidth`), 2); // only its border
+await type("\ndòng".repeat(12));
+await cmd("Input.dispatchMouseEvent", { type: "mouseMoved", x: 200, y: 540 });
+assert.equal(await run(`$("#input").offsetHeight + " " + ($("#input").offsetWidth - $("#input").clientWidth)`), "160 12");
+await shot("25-o-nhap-dai");
+await run(`$("#input").value = ""; $("#input").dispatchEvent(new Event("input"))`);
 await run(`$("#log").scrollTop = 9999`);
 await shot("23-bang-link-anh");
 await click(".url");
@@ -352,6 +367,9 @@ await run(`d.documentElement.style.cssText = ${JSON.stringify(Object.entries(dar
 await run(`select(["hero", 0, 3])`);
 await click(".level");
 await shot("15-toi");
+await click(".level");
+await cmd("Input.dispatchMouseEvent", { type: "mouseMoved", x: 200, y: 200 });
+await shot("26-toi-thanh-cuon");
 assert.deepEqual(problems, []);
 console.log(`Giao diện chạy đúng, ảnh ở ${out}`);
 clearTimeout(fail);

@@ -34,7 +34,7 @@ function source(version: string, broken = false) {
   edit("scripts/install.mjs", "const signedIn = await login(false);", "const signedIn = true;");
   edit("scripts/install.mjs", 'spawnSync("pbcopy", { input: manifest }).status === 0', "false");
   edit("src/shared/protocol.ts", /PORT = \d+/, `PORT = ${PORT}`);
-  edit("src/bridge/update.ts", "await fetch(LATEST,", 'new Response(\'{"tag_name":"v9.0.1"}\') ?? await fetch(LATEST,');
+  edit("src/bridge/update.ts", "await fetch(LATEST,", 'new Response(null, { headers: { location: "https://github.com/ordinarist/figmate/releases/tag/v9.0.1" } }) ?? await fetch(LATEST,');
   if (broken) edit("src/bridge/main.ts", "moveOldData();", 'throw new Error("broken on purpose");');
   return dir;
 }

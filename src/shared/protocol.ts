@@ -51,6 +51,15 @@ export interface ChatImage {
   height: number;
 }
 
+export type FileKind = "pdf" | "word" | "excel" | "text";
+/** A document the user attached, by its number within the chat. */
+export interface ChatFile {
+  number: number;
+  name: string;
+  kind: FileKind;
+  pages?: number;
+}
+
 export interface Used {
   auto: boolean;
   level: PickedLevel;
@@ -81,6 +90,7 @@ export interface ChatMessage {
   nodes?: NodeRef[];
   thumbs?: string[];
   images?: number[];
+  files?: ChatFile[];
   steps?: Array<{ text: string; ok: boolean }>;
   frames?: NodeRef[];
   points?: Points;
@@ -100,6 +110,7 @@ export interface Chat {
   lastLevel: PickedLevel | null;
   messages: ChatMessage[];
   images?: ChatImage[];
+  files?: ChatFile[];
 }
 export type ChatInfo = Pick<Chat, "id" | "title" | "updatedAt">;
 
@@ -114,8 +125,11 @@ export interface ClaudeStatus {
 
 export type ToBridge =
   | { type: "hello"; fileId: string }
-  | { type: "chat"; chatId: string | null; text: string; nodes: NodeRef[]; tokens: TokenRef[]; images: ImageInput[]; context: FileContext; level: Level; effort: Effort; review?: boolean; fix?: { list: string; items: number[] } }
+  | { type: "chat"; chatId: string | null; text: string; nodes: NodeRef[]; tokens: TokenRef[]; images: ImageInput[]; /** Ids of files that passed file_check */ files?: string[]; context: FileContext; level: Level; effort: Effort; review?: boolean; fix?: { list: string; items: number[] } }
   | { type: "stop" }
+  /** Read a file before it is sent, so problems show while the user can still remove it. */
+  | { type: "file_check"; id: string; name: string; data: string }
+  | { type: "file_drop"; id: string }
   | { type: "tool_result"; id: number; reply: ToolReply }
   | { type: "chat_open"; chatId: string }
   | { type: "chat_delete"; chatId: string }
@@ -143,6 +157,10 @@ export type ToUi =
   | { type: "ready"; version: string }
   | ({ type: "update" } & Update)
   | ({ type: "status" } & ClaudeStatus)
+  /** The answer to status_check, once GitHub was asked too. */
+  | { type: "checked"; update: "latest" | "available" | "unknown" | "off" }
+  | { type: "file_checked"; id: string; error: string }
+  | { type: "file_checked"; id: string; error?: undefined; kind: FileKind; pages: number | null; notes: string[] }
   | { type: "chats"; items: ChatInfo[]; running: string | null }
   | { type: "chat_opened"; chat: Chat }
   | { type: "conventions"; text: string }

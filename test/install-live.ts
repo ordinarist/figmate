@@ -46,7 +46,7 @@ function publish(version: string, broken = false) {
 }
 const token = () => readFileSync(join(home, ".figmate/token"), "utf8").trim();
 /** Connects like the plugin does, and collects messages until one fits. */
-async function talk(ok: (m: any) => boolean, say?: object, seconds = 60): Promise<any> {
+async function talk(ok: (m: any) => boolean, say?: object, seconds = 60, after = "update"): Promise<any> {
   for (const end = Date.now() + seconds * 1000; Date.now() < end;) {
     const found = await new Promise((resolve) => {
       const ws = new WebSocket(`ws://127.0.0.1:${PORT}/?token=${token()}`);
@@ -54,7 +54,7 @@ async function talk(ok: (m: any) => boolean, say?: object, seconds = 60): Promis
       ws.on("open", () => ws.send(JSON.stringify({ type: "hello", fileId: "00000000-0000-4000-8000-000000000000" })));
       ws.on("message", (raw) => {
         const m = JSON.parse(String(raw));
-        if (say && m.type === "update" && m.state === "available") { ws.send(JSON.stringify(say)); say = undefined; }
+        if (say && m.type === after && (after !== "update" || m.state === "available")) { ws.send(JSON.stringify(say)); say = undefined; }
         if (ok(m)) { resolve(m); ws.close(); }
       });
       ws.on("error", () => {});
@@ -74,7 +74,10 @@ assert.equal(first.status, 0, first.stdout + first.stderr);
 assert.equal((await talk((m) => m.type === "ready")).version, "9.0.0");
 const plistFile = join(home, `Library/LaunchAgents/${LABEL}.plist`);
 assert.match(readFileSync(plistFile, "utf8"), /\.figmate\/node\/v[\d.]+\/bin\/node/);
-step("Cài mới trên máy không có Node: chạy");
+const { docx, p } = await import("./make-files.ts");
+const read = await talk((m) => m.type === "file_checked", { type: "file_check", id: "a", name: "a.docx", data: docx(p("Xin chào")).toString("base64") }, 20, "ready");
+assert.equal(read.kind, "word", read.error);
+step("Cài mới trên máy không có Node: chạy, đọc được file Word");
 
 await talk((m) => m.type === "ready" && m.version === "9.0.1", { type: "update" });
 step("Bấm Update: lên bản mới");

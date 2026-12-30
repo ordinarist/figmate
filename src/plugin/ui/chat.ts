@@ -2,13 +2,14 @@
 import type { Chat, ChatMessage, NodeRef, Points } from "../../shared/protocol.ts";
 import { markdown } from "../markdown.ts";
 import { h } from "./dom.ts";
+import { fileChip } from "./files.ts";
 import { pointsList } from "./points.ts";
 import { chipText, kindOf, usedLine } from "./text.ts";
 
 const STEP: Record<string, string> = {
   get_selection: "Look at the selection", read_node: "Read layers", find_nodes: "Find layers", list_tokens: "Read variables and styles",
   clone_frame: "Duplicate frame", run_figma_code: "Edit design", screenshot: "Check a screenshot", propose_conventions: "Suggest file rules", place_image: "Add your image",
-  measure: "Measure contrast and sizes", show_points: "List the suggestions",
+  measure: "Measure contrast and sizes", read_file: "Read the attached file", show_points: "List the suggestions",
 };
 export const stepText = (name: string) => STEP[name] ?? name;
 
@@ -27,9 +28,18 @@ export function chatView(log: HTMLElement, on: {
   // Links inside an answer.
   log.addEventListener("click", (e) => {
     const b = (e.target as HTMLElement).closest<HTMLElement>(".bot [data-url], .bot [data-node]");
-    if (b?.dataset.url) on.openUrl(b.dataset.url);
+    if (b?.dataset.url) openLink(b, b.dataset.url);
     else if (b) on.goto(b.dataset.node!);
   });
+  /** The words of a link can say anything, so the real address is shown first. */
+  function openLink(b: HTMLElement, url: string) {
+    const bare = (s: string) => s.trim().replace(/^https?:\/\//i, "").replace(/\/$/, "");
+    const shown = b.nextElementSibling?.classList.contains("ask-url") ? b.nextElementSibling : null;
+    if (shown) return shown.remove();
+    if (bare(b.textContent ?? "") === bare(url)) return on.openUrl(url);
+    const ask: HTMLElement = h("span", { class: "ask-url" }, h("span", {}, url), h("button", { onclick: () => { ask.remove(); on.openUrl(url); } }, "Open"));
+    keepEnd(() => b.after(ask));
+  }
   // A picture is taken only when it scrolls into view, because exporting costs Figma time.
   const seen = new IntersectionObserver((entries) => {
     for (const { isIntersecting, target } of entries) if (isIntersecting) { seen.unobserve(target); on.preview((target as HTMLElement).dataset.node!); }
@@ -54,6 +64,7 @@ export function chatView(log: HTMLElement, on: {
     if (m.role === "user") {
       return h("div", { class: "user" },
         m.thumbs?.length && h("div", { class: "thumbs" }, ...m.thumbs.map((src) => h("img", { src, alt: "Attached image" }))),
+        m.files?.length && h("div", { class: "file-chips" }, ...m.files.map(fileChip)),
         m.text,
         m.nodes?.length && h("div", { class: "refs" }, ...m.nodes.slice(0, 6).map((n) => layerButton(n, n.name, "ref")), m.nodes.length > 6 && h("span", {}, `+${m.nodes.length - 6}`)),
       );

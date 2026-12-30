@@ -1,15 +1,16 @@
 // Message box: layers in use, autocomplete, sending.
-import type { ImageInput, NodeRef, TokenRef } from "../../shared/protocol.ts";
+import type { ImageInput, NodeRef, ToUi, TokenRef } from "../../shared/protocol.ts";
 import { fold } from "../fold.ts";
 import { kindIcon } from "./chat.ts";
 import { $, h } from "./dom.ts";
+import { fileTray, type Attached } from "./files.ts";
 import { icon } from "./icons.ts";
 import { imageTray } from "./images.ts";
 import { chipText, contextNodes, insert, keyAction, kindOf, summarize, trigger, uniqueLabel, usedTokens, type Trigger } from "./text.ts";
 
 interface Option { word: string; icon: Node; text: string; hint?: string; pick?: () => void }
 
-export interface Draft { text: string; nodes: NodeRef[]; tokens: TokenRef[]; images: ImageInput[]; review?: boolean; fix?: { list: string; items: number[] } }
+export interface Draft { text: string; nodes: NodeRef[]; tokens: TokenRef[]; images: ImageInput[]; files?: Attached[]; review?: boolean; fix?: { list: string; items: number[] } }
 
 const COMMANDS = [
   { name: "mobile", word: "Make a 390px mobile version of this frame", hint: "Make a 390px mobile version" },
@@ -18,7 +19,7 @@ const COMMANDS = [
 ];
 
 export function composer(on: {
-  send: (d: Draft) => boolean; stop: () => void; goto: (id: string) => void; search: (m: { seq: number; trigger: string; query: string }) => void; conventions: () => void; error: (text: string) => void;
+  send: (d: Draft) => boolean; stop: () => void; goto: (id: string) => void; search: (m: { seq: number; trigger: string; query: string }) => void; conventions: () => void; error: (text: string) => void; check: (id: string, name: string, data: string) => void; drop: (id: string) => void;
 }) {
   const input = $<HTMLTextAreaElement>("input"), send = $<HTMLButtonElement>("send"), chips = $("chips"), menu = $("names");
   let selected: NodeRef[] = [], total = 0, pinned: NodeRef[] = [], tokens: TokenRef[] = [];
@@ -32,11 +33,12 @@ export function composer(on: {
   let state: "ready" | "mine" | "blocked" = "blocked";
 
   let tray: ReturnType<typeof imageTray> | undefined;
+  let docs: ReturnType<typeof fileTray> | undefined;
 
   const refresh = () => {
     send.textContent = state === "mine" ? "Stop" : "Send";
     send.className = state === "mine" ? "stop" : "";
-    send.disabled = state === "blocked" || (state === "ready" && !input.value.trim() && !tray?.get().length);
+    send.disabled = state === "blocked" || (state === "ready" && ((!input.value.trim() && !tray?.get().length && !docs?.get().length) || !!docs?.busy()));
   };
 
   // Layers
@@ -136,14 +138,17 @@ export function composer(on: {
   function submit() {
     const text = input.value.trim();
     const images = tray!.get();
-    if (state !== "ready" || (!text && !images.length)) return;
+    const files = docs!.get();
+    if (state !== "ready" || (!text && !images.length && !files.length)) return;
+    if (docs!.busy()) return on.error(files.some((f) => f.state === "bad") ? "Remove the file that could not be attached, then send again." : "Still checking your file. Send again in a moment.");
     const nodes = contextNodes(pinned, loose());
     const review = /^\/review(\s|$)/i.test(text);
     if (review && !nodes.length) return on.error("Select a frame on the canvas first, then send /review again.");
-    if (!on.send({ text: text || "Look at this image.", images, nodes, tokens: usedTokens(text, tokens), ...(review ? { review } : {}) })) return;
+    if (!on.send({ text: text || (files.length ? `Read ${files.map((f) => f.file.name).join(", ")}` : "Look at this image."), images, ...(files.length ? { files } : {}), nodes, tokens: usedTokens(text, tokens), ...(review ? { review } : {}) })) return;
     input.value = "";
     tokens = [];
     tray!.set([]);
+    docs!.clear();
     dismissed = null;
     closeMenu();
     grow();
@@ -165,7 +170,11 @@ export function composer(on: {
     else if (options.length) { active = (active + (action === "down" ? 1 : options.length - 1)) % options.length; drawMenu(); }
   };
   send.onclick = () => (state === "mine" ? on.stop() : submit());
-  tray = imageTray($("images"), $("compose"), { change: refresh, error: on.error });
+  docs = fileTray($("files"), { change: refresh, error: on.error, check: on.check, drop: on.drop });
+  tray = imageTray($("images"), $("compose"), { change: refresh, error: on.error, files: docs.take });
+  const browse = $<HTMLInputElement>("browse");
+  $("attach").onclick = () => browse.click();
+  browse.onchange = () => { void tray!.take([...browse.files!]); browse.value = ""; input.focus(); };
   drawChips();
   refresh();
 
@@ -202,9 +211,13 @@ export function composer(on: {
       if (input.value.trim()) return;
       tokens = d.tokens;
       tray!.set(d.images);
+      if (d.files) docs!.again(d.files);
       this.fill(d.text);
     },
     fill(text: string) { input.value = text; grow(); refresh(); input.focus(); },
+    fileChecked: (m: Extract<ToUi, { type: "file_checked" }>) => docs!.checked(m),
+    /** The bridge came back and knows nothing of the files any more. */
+    reconnected: () => docs!.again(),
     setState(next: typeof state) { state = next; refresh(); },
     focus: () => input.focus(),
   };

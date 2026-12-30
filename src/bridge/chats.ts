@@ -2,7 +2,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Chat, ChatImage, ChatInfo, Effort, ImageInput, Level } from "../shared/protocol.ts";
+import type { Chat, ChatFile, ChatImage, ChatInfo, Effort, ImageInput, Level } from "../shared/protocol.ts";
 
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 export const isUuid = (s: unknown): s is string => typeof s === "string" && UUID.test(s);
@@ -93,6 +93,25 @@ export class ChatStore {
     return readFileSync(this.imagePath(chatId, number)).toString("base64");
   }
 
+  /** Keeps the document as it was attached, and beside it the text Claude may read. */
+  addFile(chat: Chat, file: Omit<ChatFile, "number">, bytes: Buffer, text: string): ChatFile {
+    const entry = { number: (chat.files?.length ?? 0) + 1, ...file };
+    mkdirSync(join(this.dir, chat.id, "files"), { recursive: true, mode: 0o700 });
+    writeFileSync(this.filePath(chat.id, entry.number), bytes, { mode: 0o600 });
+    if (text) writeFileSync(`${this.filePath(chat.id, entry.number)}.txt`, text, { mode: 0o600 });
+    (chat.files ??= []).push(entry);
+    return entry;
+  }
+
+  /** What was read from a document; null for a PDF, which Claude reads itself. */
+  fileText(chatId: string, number: number): string | null {
+    try {
+      return readFileSync(`${this.filePath(chatId, number)}.txt`, "utf8");
+    } catch {
+      return null;
+    }
+  }
+
   conventions(): string {
     try {
       return readFileSync(join(this.dir, "conventions.md"), "utf8");
@@ -108,6 +127,11 @@ export class ChatStore {
   private imagePath(chatId: string, number: number): string {
     if (!isUuid(chatId) || !Number.isInteger(number)) throw new Error("Bad image");
     return join(this.dir, chatId, String(number));
+  }
+
+  private filePath(chatId: string, number: number): string {
+    if (!isUuid(chatId) || !Number.isInteger(number)) throw new Error("Bad file");
+    return join(this.dir, chatId, "files", String(number));
   }
 
   private path(chatId: string): string {

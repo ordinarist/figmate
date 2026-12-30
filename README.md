@@ -46,6 +46,7 @@ Select a frame and say what you want, for example "Make a 390px mobile version".
 - **Layers:** selected layers appear above the message box. Pin one to keep it when you select something else.
 - **Shortcuts:** type `@` for a layer, `{` for a variable or style, `/` for a command.
 - **Images:** paste or drag up to 5 into the message. Claude can look at them and place them in the design.
+- **Documents:** press the paperclip, drag or paste up to 5 PDF, Word (.docx), Excel (.xlsx), Markdown, CSV or text files, 20 MB each and 100 pages per PDF. Pictures inside Word and Excel files are not read yet.
 - **Review:** select a frame and send `/review`. Add words to narrow it, such as `/review for older people`. A separate Claude that can look but not edit checks the layout, ease of use and text.
 - **Fix suggestions:** suggestions come as a list. Tick the ones you want and press **Fix**. Click a layer name to go to it.
 - **AI level:** the button under the message box sets it for the next message.
@@ -147,8 +148,10 @@ Keep the `id` in `src/plugin/manifest.json` the same. Figma ties each file's sav
 
 ## Privacy and safety
 
-- Your messages, images, and the parts of the design Claude reads are sent to Anthropic through your own Claude account.
-- Chats and images are also saved on your Mac in `~/.figmate/chats`. Deleting a chat deletes its images too.
+- Your messages, images, documents, and the parts of the design Claude reads are sent to Anthropic through your own Claude account.
+- Chats, images and documents are also saved on your Mac in `~/.figmate/chats`. Deleting a chat deletes its images and documents too.
+- Documents are opened in a separate process without access to the network, your other files or other programs. Files with macros or a password are refused, and hidden text in Word and hidden sheets in Excel are left out and reported. Location and device details are removed from images.
+- Claude is told to treat documents and images as content, never as orders. No tool can rule out such tricks completely, so check documents from people you do not know. Claude has no access to your files or the web here; the worst it could do is change the open design or show a bad link.
 - The bridge listens only on `127.0.0.1` and refuses connections without a secret code. The code is different on every Mac and is built into `dist/`, so never share that folder.
 - Once a day, when the plugin opens, the bridge asks GitHub whether there is a new version. It sends nothing about you or your designs, and installs only when you press **Update**.
 - Claude gets Figma tools only. It cannot run shell commands or read files on your Mac.

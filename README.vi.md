@@ -46,6 +46,7 @@ Chọn một frame rồi nhắn điều bạn muốn, ví dụ "Làm bản mobil
 - **Layer:** layer đang chọn hiện phía trên ô chat. Bấm ghim để giữ lại khi chọn chỗ khác.
 - **Gõ tắt:** `@` để tìm layer, `{` để tìm variable hoặc style, `/` để xem lệnh. Tìm không cần dấu.
 - **Ảnh:** dán hoặc kéo tối đa 5 ảnh vào tin nhắn. Claude xem được ảnh và đặt được vào thiết kế.
+- **Tài liệu:** bấm nút ghim giấy, kéo hoặc dán tối đa 5 file PDF, Word (.docx), Excel (.xlsx), Markdown, CSV hay text; mỗi file tối đa 20 MB, PDF tối đa 100 trang. Ảnh nằm trong file Word và Excel chưa được đọc.
 - **Soát thiết kế:** chọn frame rồi gửi `/review`. Viết thêm để tập trung vào một việc, ví dụ `/review cho người lớn tuổi`. Một Claude riêng, chỉ được xem chứ không được sửa, sẽ tìm lỗi về bố cục, độ dễ dùng và câu chữ.
 - **Sửa theo gợi ý:** gợi ý hiện thành danh sách. Tích các mục cần rồi bấm **Fix**. Bấm tên layer để tới đúng chỗ.
 - **Mức AI:** nút dưới ô chat đổi mức cho tin nhắn kế tiếp.
@@ -147,8 +148,10 @@ Giữ nguyên `id` trong `src/plugin/manifest.json`. Figma gắn dữ liệu lư
 
 ## Riêng tư và an toàn
 
-- Tin nhắn, ảnh và những phần thiết kế Claude đọc được gửi tới Anthropic qua tài khoản Claude của chính bạn.
-- Chat và ảnh cũng được lưu trên máy ở `~/.figmate/chats`. Xoá chat là xoá cả ảnh.
+- Tin nhắn, ảnh, tài liệu và những phần thiết kế Claude đọc được gửi tới Anthropic qua tài khoản Claude của chính bạn.
+- Chat, ảnh và tài liệu cũng được lưu trên máy ở `~/.figmate/chats`. Xoá chat là xoá cả ảnh và tài liệu.
+- Tài liệu được mở trong một tiến trình riêng, không vào được mạng, file khác hay chương trình khác. File có macro hoặc mật khẩu bị từ chối; chữ ẩn trong Word và sheet ẩn trong Excel bị bỏ ra và được báo lại. Vị trí chụp và thông tin máy trong ảnh bị xoá.
+- Claude được dặn coi tài liệu và ảnh là nội dung, không phải mệnh lệnh. Không cách nào chặn hết kiểu đánh lừa này, nên hãy xem lại tài liệu từ người lạ. Ở đây Claude không vào được file trên máy hay mạng; tệ nhất là nó sửa sai thiết kế đang mở hoặc đưa ra một link xấu.
 - Cầu nối chỉ nghe trên `127.0.0.1` và từ chối kết nối không có mã bí mật. Mỗi máy có mã riêng, nằm trong `dist/`, nên đừng gửi thư mục đó cho ai.
 - Mỗi ngày một lần, khi plugin mở, cầu nối hỏi GitHub xem có bản mới không. Nó không gửi gì về bạn hay thiết kế, và chỉ cài khi bạn bấm **Update**.
 - Claude chỉ có tool Figma, không chạy được lệnh shell và không đọc được file trên máy.

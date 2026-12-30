@@ -9,7 +9,7 @@ const MAX = 5;
 /** Figma takes PNG and JPEG up to 4096 px. */
 const FIGMA = { types: ["image/png", "image/jpeg"], side: 4096, bytes: 10_000_000 };
 
-const base64 = (blob: Blob) => new Promise<string>((resolve, reject) => {
+export const base64 = (blob: Blob) => new Promise<string>((resolve, reject) => {
   const r = new FileReader();
   r.onload = () => resolve(String(r.result).split(",")[1]!);
   r.onerror = () => reject(r.error);
@@ -44,7 +44,7 @@ async function read(file: File): Promise<ImageInput> {
   return { mime: /data:([^;]+)/.exec(head)![1]!, data, thumb: draw(160, "image/jpeg", 0.7), original: await original() };
 }
 
-export function imageTray(root: HTMLElement, area: HTMLElement, on: { change: () => void; error: (text: string) => void }) {
+export function imageTray(root: HTMLElement, area: HTMLElement, on: { change: () => void; error: (text: string) => void; /** Everything that is not a picture */ files: (files: File[]) => void }) {
   let images: ImageInput[] = [];
   const draw = () => {
     root.hidden = !images.length;
@@ -52,7 +52,9 @@ export function imageTray(root: HTMLElement, area: HTMLElement, on: { change: ()
       h("button", { class: "icon", tip: "Remove image", onclick: () => { images = images.filter((o) => o !== i); draw(); } }, icon("close")))));
     on.change();
   };
-  const take = async (files: File[]) => {
+  const take = async (all: File[]) => {
+    const files = all.filter((f) => f.type.startsWith("image/"));
+    if (files.length < all.length) on.files(all.filter((f) => !files.includes(f)));
     for (const f of files) {
       if (!TYPES.includes(f.type)) { on.error("Only PNG, JPEG and WebP images can be attached."); continue; }
       const image = await read(f).catch(() => null);
@@ -65,12 +67,14 @@ export function imageTray(root: HTMLElement, area: HTMLElement, on: { change: ()
   const filesOf = (d: DataTransfer | null) => [...(d?.files ?? [])];
   area.addEventListener("paste", (e) => {
     const files = filesOf(e.clipboardData);
-    if (!files.length || e.clipboardData!.getData("text/plain")) return;
+    // Copied cells or slides bring a picture of themselves beside their text; a file copied in Finder brings its name.
+    const text = e.clipboardData!.getData("text/plain").trim();
+    if (!files.length || (text && files.every((f) => f.type.startsWith("image/") && !text.includes(f.name)))) return;
     e.preventDefault();
     void take(files);
   });
   document.addEventListener("dragover", (e) => e.preventDefault());
   document.addEventListener("drop", (e) => { e.preventDefault(); if (!area.hidden) void take(filesOf(e.dataTransfer)); });
   root.hidden = true;
-  return { get: () => images, set(next: ImageInput[]) { images = next; draw(); } };
+  return { take, get: () => images, set(next: ImageInput[]) { images = next; draw(); } };
 }

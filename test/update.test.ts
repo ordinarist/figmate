@@ -10,7 +10,8 @@ test("GitHub is asked at most once a day, or once a minute by hand; a failure is
   let clock = 0, asked = 0, answer: () => Promise<unknown> = async () => "v0.3.1";
   const check = updateChecker("0.3.0", () => { asked++; return answer(); }, () => clock);
   const minute = 60_000, hour = 60 * minute;
-  assert.deepEqual(await Promise.all([check(), check()]), ["0.3.1", "0.3.1"]);
+  const found = { version: "0.3.1", failed: false };
+  assert.deepEqual(await Promise.all([check(), check()]), [found, found]);
   assert.equal(asked, 1);
   clock += 23 * hour;
   await check();
@@ -20,7 +21,7 @@ test("GitHub is asked at most once a day, or once a minute by hand; a failure is
   assert.equal(asked, 2);
   clock += 24 * hour;
   answer = async () => { throw new Error("offline"); };
-  assert.equal(await check(), "0.3.1", "what was known stays known");
+  assert.deepEqual(await check(), { version: "0.3.1", failed: true }, "what was known stays known");
   assert.equal(asked, 3);
   clock += 59 * minute;
   await check();

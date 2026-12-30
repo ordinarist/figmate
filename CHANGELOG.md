@@ -2,6 +2,15 @@
 
 Đánh số theo SemVer. Số phiên bản nằm ở `package.json`, mỗi bản phát hành có tag `vX.Y.Z`.
 
+## 0.4.0 — 2026-12-30
+
+- Đính kèm PDF, Word (.docx), Excel (.xlsx), Markdown, CSV và text: bấm nút ghim giấy, kéo thả hoặc dán. File được đọc và kiểm trước khi gửi.
+- File được mở trong một tiến trình riêng, không vào được mạng, file khác hay chương trình khác. Từ chối file có macro, có mật khẩu, sai loại hoặc bung ra quá lớn.
+- Báo khi file có chữ ẩn, sheet ẩn, hoặc câu tìm cách ra lệnh cho AI. Claude được dặn coi tài liệu và ảnh là nội dung, không phải mệnh lệnh.
+- Ảnh được kiểm theo nội dung thật; vị trí chụp, tên máy và thông tin kèm theo bị xoá trước khi lưu.
+- Link trong câu trả lời hiện địa chỉ đầy đủ trước khi mở.
+- **Check again** cho biết đang kiểm tra và kết quả.
+
 ## 0.3.1 — 2026-12-30
 
 - Thanh cuộn mảnh và nhạt, đậm lên khi rê chuột vào, hợp cả nền sáng và nền tối.

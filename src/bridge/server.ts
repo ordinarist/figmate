@@ -2,10 +2,14 @@ import { randomUUID, timingSafeEqual } from "node:crypto";
 import { WebSocketServer, type WebSocket } from "ws";
 import type { Chat, ChatMessage, ClaudeStatus, NodeRef, PickedLevel, Point, ToBridge, ToolReply, ToUi, TurnUsage, Update } from "../shared/protocol.ts";
 import { ChatStore } from "./chats.ts";
+import { checkFile } from "./files/check.ts";
+import type { ReadFile } from "./files/read.ts";
 import { resolveLevel, type PickLevel } from "./levels.ts";
+import { checkPicture } from "./pictures.ts";
 import { buildPrompt, pointsToFix, unseenReviews, withHistory } from "./prompt.ts";
 import type { CallPlugin } from "./tools.ts";
 import { isLostSession, runTurn, type TurnEvent } from "./turn.ts";
+import type { updateChecker } from "./update.ts";
 
 const TOOL_TIMEOUT_MS = 120_000;
 
@@ -19,12 +23,17 @@ type ChatRequest = Extract<ToBridge, { type: "chat" }>;
 const LEVELS = ["auto", "basic", "balanced", "deep"];
 const EFFORTS = ["auto", "low", "medium", "high"];
 
-const IMAGE_TYPES = ["image/png", "image/jpeg", "image/webp"];
-const ORIGINAL_TYPES = ["image/png", "image/jpeg"];
 const MAX_IMAGES = 5;
+const MAX_FILES = 5;
+/** For one file, and for all PDFs of a message: more does not fit in one request to Claude. */
+const MAX_FILE_BYTES = 20 * 1024 * 1024;
+/** Characters read_file gives at once. */
+const FILE_PART = 30_000;
+const THUMB = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/;
+const cleanName = (name: unknown) => String(name).replace(/[\p{Cc}\p{Cf}]/gu, "").trim().slice(-120) || "file";
 
 function isChatRequest(m: ChatRequest): boolean {
-  return typeof m.text === "string" && (m.chatId === null || typeof m.chatId === "string") && [m.nodes, m.tokens, m.images].every(Array.isArray)
+  return typeof m.text === "string" && (m.chatId === null || typeof m.chatId === "string") && [m.nodes, m.tokens, m.images].every(Array.isArray) && (m.files === undefined || Array.isArray(m.files))
     && typeof m.context?.page?.id === "string" && LEVELS.includes(m.level) && EFFORTS.includes(m.effort);
 }
 
@@ -41,7 +50,7 @@ export interface ServerOptions {
   pick?: PickLevel;
   checkClaude?: () => Promise<ClaudeStatus>;
   /** Left out when this bridge is not the installed one. */
-  updates?: { check: (byHand?: boolean) => Promise<string | null>; install: (version: string) => Promise<void> };
+  updates?: { check: ReturnType<typeof updateChecker>; install: (version: string) => Promise<void> };
   /** Deletes the Claude session of a removed chat. */
   forget?: (sessionId: string) => Promise<void>;
 }
@@ -57,8 +66,10 @@ export function startServer({ port, token, version, chatsDir, log = () => {}, on
     for (const tell of everyone) tell({ type: "update", ...u });
   };
   const lookForUpdate = async (byHand = false) => {
-    const version = await updates?.check(byHand);
+    const found = await updates?.check(byHand);
+    const version = found?.version;
     if (version && update?.state !== "installing" && update?.version !== version) setUpdate({ version, state: "available" });
+    return !found ? "off" : found.failed ? "unknown" : version ? "available" : "latest";
   };
   const install = () => {
     if (!updates || !update || update.state === "installing") return;
@@ -90,6 +101,9 @@ export function startServer({ port, token, version, chatsDir, log = () => {}, on
     const pending = new Map<number, (r: ToolReply) => void>();
     let seq = 0;
     let turn: AbortController | null = null;
+    /** Files that were read and may be sent, by the id the window gave them. */
+    const checked = new Map<string, { name: string; bytes: Buffer; read: ReadFile }>();
+    let reading: Promise<unknown> = Promise.resolve();
 
     let file: { id: string; store: ChatStore } | null = null;
 
@@ -128,7 +142,13 @@ export function startServer({ port, token, version, chatsDir, log = () => {}, on
       if (!file) return refuse("Figmate is not ready yet. Close the plugin and open it again.");
       if (!isChatRequest(msg)) return refuse("This message could not be read. Close the plugin and open it again.");
       if (msg.images.length > MAX_IMAGES) return refuse(`You can attach up to ${MAX_IMAGES} images per message.`);
-      if (!msg.images.every((i) => IMAGE_TYPES.includes(i?.mime) && typeof i.data === "string" && (!i.original || (ORIGINAL_TYPES.includes(i.original.mime) && typeof i.original.data === "string")))) return refuse("Only PNG, JPEG and WebP images can be attached.");
+      const files = (msg.files ?? []).map((id) => checked.get(id)!);
+      if (files.length > MAX_FILES) return refuse(`You can attach up to ${MAX_FILES} files per message.`);
+      if (files.includes(undefined!)) return refuse("The files are no longer ready. Remove them and attach them again.");
+      const pdfs = files.filter((f) => f.read.kind === "pdf");
+      if (pdfs.reduce((sum, f) => sum + f.bytes.length, 0) > MAX_FILE_BYTES) return refuse("These PDFs are too large together. Send them in separate messages.");
+      const pictures = msg.images.map((i) => ({ seen: checkPicture(i?.mime, i?.data, 1568), original: i?.original && checkPicture(i.original.mime, i.original.data, 4096) }));
+      if (pictures.some((p) => !p.seen || p.original === null)) return refuse("One of the images is damaged, or is not a real PNG, JPEG or WebP image.");
       if (update?.state === "installing") return refuse("Figmate is updating. Send this again when it has finished.");
       const { id: fileId, store } = file;
       if (turn || running.has(fileId)) return refuse("Claude is busy with another chat in this file. Wait for it, or press Stop.");
@@ -145,7 +165,7 @@ export function startServer({ port, token, version, chatsDir, log = () => {}, on
       running.set(fileId, current);
       const past = [...current.messages];
       const nodes = msg.nodes.slice(0, 50);
-      const thumbs = msg.images.map((i) => i.thumb).filter((t) => typeof t === "string" && t.startsWith("data:image/") && t.length < 60_000);
+      const thumbs = msg.images.map((i) => i.thumb).filter((t) => typeof t === "string" && t.length < 60_000 && THUMB.test(t));
       const now = () => new Date().toISOString();
       Object.assign(current, { level: msg.level, effort: msg.effort });
       const question: ChatMessage = { role: "user", text: msg.text, at: now(), ...(review ? { review } : {}), ...(nodes.length ? { nodes } : {}), ...(thumbs.length ? { thumbs } : {}) };
@@ -158,13 +178,13 @@ export function startServer({ port, token, version, chatsDir, log = () => {}, on
         save();
         send({ type: "error", chatId, text });
       };
-      let gap = false;
+      let gap = false, broke = false;
       const emit = (e: TurnEvent) => {
         if (e.type === "session") {
           if (review) return; // thrown away afterwards; the chat keeps its own session
           current.sessionId = e.sessionId;
           store.save(current);
-        } else if (e.type === "error") fail(e.text);
+        } else if (e.type === "error") { broke = true; fail(e.text); }
         else if (e.type === "limit") send(e);
         else {
           if (e.type === "text") {
@@ -205,6 +225,14 @@ export function startServer({ port, token, version, chatsDir, log = () => {}, on
           const unknown = ids.filter((id) => !nodes.get(id));
           return { ok: true, value: { shown: items.length, ...(unknown.length ? { unknown_layers: unknown } : {}) } };
         }
+        if (name === "read_file") {
+          const known = current.files?.find((f) => f.number === args.number);
+          const text = known && store.fileText(chatId, known.number);
+          if (!known || !text) return { ok: false, error: known ? "A PDF is only visible in the message it came with. Ask the user to attach it again if you need it." : `There is no such file. This chat has: ${current.files?.map((f) => `${f.number} "${f.name}"`).join(", ") || "none"}.` };
+          const from = Number(args.from ?? 0), to = Math.min(text.length, from + FILE_PART);
+          step.ok = true;
+          return { ok: true, value: { file: known.name, characters: `${from}-${to} of ${text.length}`, text: text.slice(from, to) } };
+        }
         if (name === "place_image") {
           const { number, ...rest } = args;
           const known = current.images?.map((i) => i.number) ?? [];
@@ -218,8 +246,11 @@ export function startServer({ port, token, version, chatsDir, log = () => {}, on
 
       let usage: TurnUsage | null = null;
       try {
-        const attached = msg.images.flatMap((i) => (i.original ? [store.addImage(current, i.original)] : []));
+        const attached = pictures.flatMap(({ original: o }) => (o ? [store.addImage(current, { ...o, data: o.data.toString("base64") })] : []));
         if (attached.length) question.images = attached.map((i) => i.number);
+        const documents = files.map(({ name, bytes, read }) => ({ ...store.addFile(current, { name, kind: read.kind, ...(read.pages ? { pages: read.pages } : {}) }, bytes, read.text), text: read.text }));
+        if (documents.length) question.files = documents.map(({ text: _, ...f }) => f);
+        for (const id of msg.files ?? []) checked.delete(id);
         if (list) list.sent = [...new Set([...list.sent, ...ticked])];
         store.save(current);
         chatsChanged();
@@ -233,10 +264,10 @@ export function startServer({ port, token, version, chatsDir, log = () => {}, on
         send({ type: "turn_level", chatId, ...picked });
         const focus = review ? msg.text.replace(/^\s*\/review(?=\s|$)/i, "").trim() : "";
         const text = review ? `Review the selected layers.${focus ? ` Focus on: ${focus}` : ""}` : msg.text;
-        const plain = (list ? pointsToFix(ticked.map((i) => list.items[i]!)) : "") + buildPrompt(text, nodes, msg.tokens.slice(0, 50), attached, msg.context, store.conventions());
+        const plain = (list ? pointsToFix(ticked.map((i) => list.items[i]!)) : "") + buildPrompt(text, nodes, msg.tokens.slice(0, 50), attached, msg.context, store.conventions(), documents);
         // Without a Claude session, earlier messages are only in our own copy.
         const prompt = review ? plain : current.sessionId ? unseenReviews(past) + plain : withHistory(plain, past);
-        const input = { chat: review ? { sessionId: null } : current, review, prompt, images: msg.images, level: picked.level, effort: msg.effort };
+        const input = { chat: review ? { sessionId: null } : current, review, prompt, images: msg.images.map((m, i) => ({ ...m, data: pictures[i]!.seen!.data.toString("base64") })), documents: pdfs.map((f) => ({ name: f.name, data: f.bytes.toString("base64") })), level: picked.level, effort: msg.effort };
         try {
           usage = await run(input, call, emit, abort);
         } catch (err) {
@@ -244,6 +275,8 @@ export function startServer({ port, token, version, chatsDir, log = () => {}, on
           current.sessionId = null;
           usage = await run({ ...input, prompt: withHistory(plain, past) }, call, emit, abort);
         }
+        // A PDF Claude could not take would make every later message of the session fail too.
+        if (pdfs.length && broke && !answer.text) current.sessionId = null;
         if (usage) {
           answer.used = { ...picked, seconds: usage.seconds, toolCalls: usage.toolCalls };
           onTurn?.(usage, picked.level);
@@ -263,8 +296,23 @@ export function startServer({ port, token, version, chatsDir, log = () => {}, on
       }
     };
 
-    const sendStatus = () => {
-      checkClaude?.().then((s) => send({ type: "status", ...s }), () => send({ type: "status", login: "error" }));
+    const sendStatus = async () => {
+      const s = await checkClaude?.().catch(() => ({ login: "error" as const }));
+      if (s) send({ type: "status", ...s });
+    };
+
+    const checkAttachment = async (id: unknown, given: unknown, data: unknown) => {
+      if (typeof id !== "string" || typeof data !== "string") return;
+      const no = (error: string) => send({ type: "file_checked", id, error });
+      if (data.length > MAX_FILE_BYTES * 1.4) return no("This file is larger than 20 MB.");
+      if (checked.size >= 2 * MAX_FILES) return no("Too many files are waiting. Send or remove some first.");
+      const name = cleanName(given), bytes = Buffer.from(data, "base64");
+      if (bytes.length > MAX_FILE_BYTES) return no("This file is larger than 20 MB.");
+      const read = await checkFile(name, bytes);
+      if ("error" in read) return no(read.error);
+      if (ws.readyState !== ws.OPEN) return;
+      checked.set(id, { name, bytes, read });
+      send({ type: "file_checked", id, kind: read.kind, pages: read.pages, notes: read.notes });
     };
 
     const setFile = (fileId: string) => {
@@ -275,7 +323,7 @@ export function startServer({ port, token, version, chatsDir, log = () => {}, on
       windows.get(fileId)!.add(send);
       send({ type: "conventions", text: file.store.conventions() });
       send({ type: "chats", items: file.store.list(), running: running.get(fileId)?.id ?? null });
-      sendStatus();
+      void sendStatus();
       if (update) send({ type: "update", ...update });
       void lookForUpdate();
     };
@@ -290,8 +338,7 @@ export function startServer({ port, token, version, chatsDir, log = () => {}, on
         });
       }
       if (msg.type === "status_check") {
-        void lookForUpdate(true);
-        return sendStatus();
+        return void Promise.all([lookForUpdate(true), sendStatus()]).then(([found]) => send({ type: "checked", update: found }));
       }
       if (msg.type === "update") {
         // Installing restarts the bridge, which would cut the answer off.
@@ -299,6 +346,9 @@ export function startServer({ port, token, version, chatsDir, log = () => {}, on
         return install();
       }
       if (msg.type === "tool_result") return pending.get(msg.id)?.(msg.reply);
+      // One after the other: each may use a lot of memory.
+      if (msg.type === "file_check") return void (reading = reading.then(() => checkAttachment(msg.id, msg.name, msg.data)));
+      if (msg.type === "file_drop") return void (reading = reading.then(() => checked.delete(msg.id)));
       if (msg.type === "stop") {
         turn?.abort();
         return settleAll("Stopped by the user.");

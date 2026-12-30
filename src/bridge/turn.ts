@@ -12,6 +12,8 @@ export interface TurnInput {
   chat: Pick<Chat, "sessionId">;
   prompt: string;
   images: ImageInput[];
+  /** PDFs of this message, as base64. */
+  documents?: Array<{ name: string; data: string }>;
   level: PickedLevel;
   effort: Effort;
   /** A fresh Claude that only looks: no history, no editing, nothing kept. */
@@ -67,9 +69,10 @@ export function explain(err: unknown): string {
   return `Claude ran into a problem: ${text.slice(0, 400)}`;
 }
 
-async function* withImages(input: TurnInput): AsyncGenerator<SDKUserMessage> {
+async function* withAttachments(input: TurnInput): AsyncGenerator<SDKUserMessage> {
   const images = input.images.map((i) => ({ type: "image" as const, source: { type: "base64" as const, media_type: i.mime as "image/png", data: i.data } }));
-  yield { type: "user", parent_tool_use_id: null, message: { role: "user", content: [...images, { type: "text", text: input.prompt }] } };
+  const documents = (input.documents ?? []).map((d) => ({ type: "document" as const, title: d.name, source: { type: "base64" as const, media_type: "application/pdf" as const, data: d.data } }));
+  yield { type: "user", parent_tool_use_id: null, message: { role: "user", content: [...documents, ...images, { type: "text", text: input.prompt }] } };
 }
 
 /** Throws only when the Claude session is gone (see isLostSession); everything else is emitted as an error. */
@@ -86,7 +89,7 @@ export async function runTurn(input: TurnInput, call: CallPlugin, emit: (e: Turn
     return call(name, args);
   };
   try {
-    for await (const m of query({ prompt: input.images.length ? withImages(input) : input.prompt, options: buildOptions(input, counted, abort) })) {
+    for await (const m of query({ prompt: input.images.length || input.documents?.length ? withAttachments(input) : input.prompt, options: buildOptions(input, counted, abort) })) {
       if (m.type === "system" && m.subtype === "init") emit({ type: "session", sessionId: m.session_id });
       else if (m.type === "stream_event") {
         const ev = m.event;

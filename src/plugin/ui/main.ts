@@ -61,7 +61,7 @@ const view = chatView($("log"), {
     send({ text: `Fix ${chosen.length === 1 ? "this" : "these"}:\n${chosen.map((p) => `• ${p.title}`).join("\n")}`, nodes, tokens: [], images: [], fix: { list: points.id, items } });
   },
 });
-const box = composer({ send, stop: () => toBridge({ type: "stop" }), goto, search: (m) => toFigma({ type: "search", ...m }), conventions: () => editNotes(conventions), error: (text) => { hint?.remove(); hint = view.add({ role: "error", text, at: "" }); } });
+const box = composer({ send, stop: () => toBridge({ type: "stop" }), goto, search: (m) => toFigma({ type: "search", ...m }), conventions: () => editNotes(conventions), error: (text) => { hint?.remove(); hint = view.add({ role: "error", text, at: "" }); }, check: (id, name, data) => toBridge({ type: "file_check", id, name, data }), drop: (id) => toBridge({ type: "file_drop", id }) });
 const notes = notesPanel($("notes"), { save: (text) => toBridge({ type: "conventions_save", text }), close: () => go(from) });
 const level = picker($("levels"), (prefs) => {
   lastChoice = prefs;
@@ -75,7 +75,7 @@ const list = chatList($("list"), {
   remove: (chatId) => toBridge({ type: "chat_delete", chatId }),
 });
 const drawCard = statusCard($("card"), {
-  retry: () => { toBridge({ type: "status_check" }); if (!health.connected) connect(); },
+  retry: () => check(),
   close: () => { cardOpen = false; refresh(); },
 });
 
@@ -83,6 +83,24 @@ const drawUpdate = updateBar($("update"), {
   install: () => toBridge({ type: "update" }),
   notes: (version) => toFigma({ type: "release_notes", version }),
 });
+
+/** Pressing "Check again" must always be seen to do something, also when nothing has changed. */
+let checkTimer: ReturnType<typeof setTimeout> | undefined, checkStart = 0;
+function check() {
+  if (health.checking) return;
+  Object.assign(health, { checking: true, result: null });
+  checkStart = Date.now();
+  if (health.connected) toBridge({ type: "status_check" });
+  else connect();
+  checkTimer = setTimeout(() => endCheck(health.connected ? "No answer. Close the plugin, open it again, and try once more." : "Still not connected."), health.connected ? 20_000 : 3000);
+  refresh();
+}
+function endCheck(result: string) {
+  if (!health.checking) return;
+  clearTimeout(checkTimer);
+  // An answer within a blink would look as if the button did nothing.
+  checkTimer = setTimeout(() => { Object.assign(health, { checking: false, result }); refresh(); }, Math.max(0, 600 - (Date.now() - checkStart)));
+}
 
 const isRunning = () => !!chat && (running === chat.id || mine === chat.id);
 
@@ -138,10 +156,10 @@ function send(d: Draft): boolean {
   hint?.remove();
   mine = chat?.id ?? "new";
   toFigma({ type: "turn_start" });
-  const el = view.add({ role: "user", text: d.text, at: "", thumbs: d.images.map((i) => i.thumb), ...(d.nodes.length ? { nodes: d.nodes } : {}) });
+  const el = view.add({ role: "user", text: d.text, at: "", thumbs: d.images.map((i) => i.thumb), ...(d.files ? { files: d.files.map((f, i) => ({ number: i, name: f.file.name, kind: f.kind! })) } : {}), ...(d.nodes.length ? { nodes: d.nodes } : {}) });
   sent = { draft: d, el };
   $("log").scrollTop = $("log").scrollHeight;
-  toBridge({ type: "chat", chatId: chat?.id ?? null, ...d, context, ...level.value });
+  toBridge({ type: "chat", chatId: chat?.id ?? null, ...d, files: d.files?.map((f) => f.id), context, ...level.value });
   refresh();
   return true;
 }
@@ -167,6 +185,11 @@ function onBridge(m: ToUi) {
     case "status":
       health.status = { login: m.login, plan: m.plan };
       break;
+    case "checked":
+      endCheck(problem(health) ? "Checked just now. Nothing has changed." : { latest: "Checked just now. You have the newest version.", available: "Checked just now. A newer version is ready to install.", unknown: "Checked just now. GitHub did not say whether there is a newer version.", off: "Checked just now. Everything works." }[m.update]);
+      return;
+    case "file_checked":
+      return box.fileChecked(m);
     case "chats": {
       const finished = running !== null && m.running === null ? running : null;
       ({ items, running } = m);
@@ -278,6 +301,8 @@ function connect() {
   socket.onopen = () => {
     Object.assign(health, { connected: true, waited: false });
     hello();
+    box.reconnected();
+    if (health.checking) toBridge({ type: "status_check" });
     refresh();
   };
   socket.onmessage = (e) => onBridge(JSON.parse(e.data));
@@ -298,11 +323,11 @@ function connect() {
 }
 const waited = () => { if (!health.connected) { health.waited = true; refresh(); } };
 
-for (const [id, name] of [["back", "back"], ["new", "compose"], ["mini", "collapse"]] as const) $(id).append(icon(name));
+for (const [id, name] of [["attach", "clip"], ["back", "back"], ["new", "compose"], ["mini", "collapse"]] as const) $(id).append(icon(name));
 tooltips();
 $("back").onclick = () => go(screen === "notes" ? from : "list");
 $("new").onclick = () => { show(null); go("chat"); box.focus(); };
-$("dot").onclick = () => { cardOpen = !cardOpen; if (cardOpen) toBridge({ type: "status_check" }); refresh(); };
+$("dot").onclick = () => { cardOpen = !cardOpen; health.result = null; if (cardOpen) check(); refresh(); };
 $("mini").onclick = () => {
   const on = document.body.classList.toggle("mini");
   $("mini").replaceChildren(icon(on ? "expand" : "collapse"));

@@ -4,7 +4,7 @@ import { copy, h } from "./dom.ts";
 
 const INSTALL = "bash ~/.figmate/app/install.sh";
 
-export interface Health { connected: boolean; waited: boolean; status: ClaudeStatus | null; bridge: string | null; plugin: string }
+export interface Health { connected: boolean; waited: boolean; status: ClaudeStatus | null; bridge: string | null; plugin: string; /** The user pressed "Check again" and waits */ checking?: boolean; /** What came of it */ result?: string | null }
 
 export function problem(s: Health): { title: string; how: string; command?: string } | null {
   if (!s.connected) return s.waited ? { title: "Can’t reach Claude on this computer.", how: "Open Terminal, paste this command and press Enter:", command: INSTALL } : null;
@@ -30,6 +30,7 @@ export function statusCard(root: HTMLElement, on: { retry: () => void; close: ()
       h("b", {}, p?.title ?? healthLine(s)),
       h("p", {}, p?.how ?? `Figmate ${s.plugin}`),
       ...(p?.command ? [h("code", {}, p.command)] : []),
-      h("div", { class: "actions" }, p?.command && copyButton, h("button", { onclick: on.retry }, "Check again"), !p && h("button", { onclick: on.close }, "Close")));
+      h("p", { class: "result", role: "status" }, s.checking ? "" : s.result ?? ""),
+      h("div", { class: "actions" }, p?.command && copyButton, h("button", { onclick: on.retry, disabled: !!s.checking }, s.checking ? "Checking…" : "Check again"), !p && h("button", { onclick: on.close }, "Close")));
   };
 }

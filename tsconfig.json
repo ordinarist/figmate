@@ -19,6 +19,7 @@
     "test/chats.test.ts",
     "test/levels.test.ts",
     "test/claude.test.ts",
-    "test/update.test.ts"
+    "test/update.test.ts",
+    "test/files.test.ts"
   ]
 }

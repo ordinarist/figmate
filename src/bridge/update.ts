@@ -26,8 +26,8 @@ export async function latestTag(): Promise<unknown> {
 }
 
 /** byHand: the user pressed "Check again". */
-export function updateChecker(current: string, ask = latestTag, now = Date.now): (byHand?: boolean) => Promise<string | null> {
-  let known: string | null = null;
+export function updateChecker(current: string, ask = latestTag, now = Date.now): (byHand?: boolean) => Promise<{ version: string | null; failed: boolean }> {
+  let known: string | null = null, failed = false;
   let last = -Infinity, next = -Infinity;
   let asking: Promise<void> | null = null;
   return async (byHand = false) => {
@@ -35,11 +35,11 @@ export function updateChecker(current: string, ask = latestTag, now = Date.now):
       last = now();
       next = last + 24 * HOUR;
       asking = ask()
-        .then((tag) => { known = newer(tag, current); }, () => { next = last + HOUR; })
+        .then((tag) => { known = newer(tag, current); failed = false; }, () => { next = last + HOUR; failed = true; })
         .finally(() => { asking = null; });
     }
     await asking;
-    return known;
+    return { version: known, failed };
   };
 }
 

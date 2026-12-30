@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { NodeRef } from "../src/shared/protocol.ts";
+import { afterConnect } from "../src/plugin/ui/update.ts";
 import { chipText, contextNodes, fitSize, insert, keyAction, summarize, trigger, uniqueLabel, usedLine, usedTokens } from "../src/plugin/ui/text.ts";
 
 const node = (id: string, more: Partial<NodeRef> = {}): NodeRef => ({ id, name: id, type: "FRAME", kind: "frame", ...more });
@@ -72,4 +73,12 @@ test("images shrink to the longest side and never grow", () => {
   assert.deepEqual(fitSize(3136, 1568, 1568), { width: 1568, height: 784 });
   assert.deepEqual(fitSize(300, 200, 1568), { width: 300, height: 200 });
   assert.deepEqual(fitSize(10000, 2, 160), { width: 160, height: 1 });
+});
+
+test("after reconnecting, the update bar goes away, or says it did not work", () => {
+  const u = (state: "available" | "installing") => ({ version: "0.3.1", state });
+  assert.equal(afterConnect(u("installing"), "0.3.1"), null);
+  assert.deepEqual(afterConnect(u("installing"), "0.3.0"), { version: "0.3.1", state: "failed" });
+  assert.deepEqual(afterConnect(u("available"), "0.3.0"), u("available"));
+  assert.equal(afterConnect(null, "0.3.0"), null);
 });

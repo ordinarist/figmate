@@ -2,6 +2,13 @@
 
 Đánh số theo SemVer. Số phiên bản nằm ở `package.json`, mỗi bản phát hành có tag `vX.Y.Z`.
 
+## 0.3.0 — 2026-12-30
+
+- Cài bằng một dòng lệnh. Không cần tự cài Node.js, Figmate có bản riêng nên đổi Node của máy không làm nó hỏng.
+- Plugin báo khi có bản mới, bấm **Update** là xong. Chat được giữ nguyên.
+- Bản mới không chạy được thì tự quay về bản cũ.
+- `npm run release`: kiểm tra, đóng gói và phát hành bằng một lệnh.
+
 ## 0.2.0 — 2026-12-29
 
 - Tên mới: **Figmate** (`@ordinarist/figmate`). Dữ liệu cũ ở `~/.figma-claude` tự chuyển sang `~/.figmate`.

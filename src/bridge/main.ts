@@ -1,4 +1,4 @@
-import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { deleteSession } from "@anthropic-ai/claude-agent-sdk";
 import { PORT } from "../shared/protocol.ts";
@@ -6,11 +6,14 @@ import { checkClaude } from "./claude.ts";
 import { HOME_DIR, loadToken, moveOldData, WORK_DIR } from "./config.ts";
 import { pickWithHaiku } from "./levels.ts";
 import { startServer } from "./server.ts";
+import { installUpdate, updateChecker } from "./update.ts";
 
 moveOldData();
 const token = loadToken();
 mkdirSync(WORK_DIR, { recursive: true });
 const { version } = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8"));
+/** Only the installed copy may replace itself; one started from a checkout is left alone. */
+const installed = import.meta.dirname.startsWith(join(realpathSync(HOME_DIR), "app/"));
 const log = (line: string) => console.log(`${new Date().toLocaleTimeString("vi-VN")}  ${line}`);
 
 const wss = startServer({
@@ -21,6 +24,7 @@ const wss = startServer({
   log,
   pick: pickWithHaiku,
   checkClaude,
+  ...(installed ? { updates: { check: updateChecker(version), install: installUpdate } } : {}),
   forget: (sessionId) => deleteSession(sessionId, { dir: WORK_DIR }),
   // Numbers only, no chat content: used to judge how much of the plan one page costs.
   onTurn: (usage, level) => {

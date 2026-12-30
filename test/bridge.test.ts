@@ -430,3 +430,36 @@ test("the secret is created once and private", () => {
   assert.equal(loadToken(dir), loadToken(dir));
   assert.equal(statSync(join(dir, "token")).mode & 0o777, 0o600);
 });
+
+test("an update is offered, waits for running turns, and takes no new messages meanwhile", async () => {
+  let finishTurn = () => {}, finishInstall: (err?: Error) => void = () => {};
+  const installed: string[] = [];
+  const { wss, url } = await open({
+    run: async () => { await new Promise<void>((r) => { finishTurn = r; }); return null; },
+    updates: { check: async () => "10.0.0", install: (v) => { installed.push(v); return new Promise((ok, no) => { finishInstall = (e) => (e ? no(e) : ok()); }); } },
+  });
+  const a = await join1(url, randomUUID());
+  const b = await join1(url, randomUUID());
+  assert.deepEqual(await a.until("update"), { type: "update", version: "10.0.0", state: "available" });
+  b.send(say("hi"));
+  await b.until("turn_level");
+  a.send({ type: "update" });
+  assert.match((await a.until("error")).text, /still working/);
+  assert.deepEqual(installed, []);
+  finishTurn();
+  await b.until("turn_done");
+  a.send({ type: "update", version: "6.6.6" });
+  a.send({ type: "update" });
+  await b.until("update", (m) => m.state === "installing");
+  assert.deepEqual(installed, ["10.0.0"]);
+  b.send(say("hi"));
+  assert.match((await b.until("refused")).text, /updating/);
+  finishInstall(new Error("no space"));
+  await a.until("update", (m) => m.state === "failed");
+  a.send({ type: "update" });
+  await a.until("update", (m) => m.state === "installing");
+  assert.equal(installed.length, 2);
+  a.ws.close();
+  b.ws.close();
+  wss.close();
+});

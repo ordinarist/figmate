@@ -18,6 +18,7 @@
     "test/bridge.test.ts",
     "test/chats.test.ts",
     "test/levels.test.ts",
-    "test/claude.test.ts"
+    "test/claude.test.ts",
+    "test/update.test.ts"
   ]
 }

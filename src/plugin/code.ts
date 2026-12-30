@@ -75,6 +75,9 @@ async function main() {
       case "goto":
         void goto(msg.id).catch(() => post({ type: "goto_failed", id: msg.id }));
         break;
+      case "release_notes":
+        if (/^\d+\.\d+\.\d+$/.test(msg.version)) figma.openExternal(`https://github.com/ordinarist/figmate/releases/tag/v${msg.version}`);
+        break;
       case "prefs_save":
         void figma.clientStorage.setAsync("prefs", msg.prefs);
         break;

@@ -1,6 +1,6 @@
 {
   "name": "@ordinarist/figmate",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "From Conversation to Creation",
   "license": "MIT",
   "private": true,
@@ -11,10 +11,12 @@
   "scripts": {
     "build": "node scripts/build.mjs",
     "pack": "node scripts/pack.mjs",
+    "release": "node scripts/release.mjs",
     "start": "node src/bridge/main.ts",
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p src/plugin/tsconfig.json",
     "test": "node --test --test-force-exit --test-timeout=15000 test/*.test.ts",
     "test:ui": "node test/ui-shots.ts",
+    "test:install": "node test/install-live.ts",
     "test:live": "node test/live.ts"
   },
   "dependencies": {

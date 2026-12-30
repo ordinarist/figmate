@@ -17,10 +17,13 @@ const token = "d".repeat(64);
 
 let login = "ok";
 let release = () => {};
+let newest: string | null = null;
+let failInstall = (_: Error) => {};
 const placed: any[] = [];
 const wss = startServer({
   port: 0, token, version, chatsDir: mkdtempSync(join(tmpdir(), "fcr-")),
   checkClaude: async () => ({ login, plan: "max" }) as any,
+  updates: { check: async () => newest, install: () => new Promise((_, no) => { failInstall = no; }) },
   pick: async () => "deep",
   run: async (i, call, emit) => {
     emit({ type: "session", sessionId: crypto.randomUUID() });
@@ -54,6 +57,7 @@ const host = await bundle(`
   figma.clientStorage = { getAsync: async (k) => store[k], setAsync: async (k, v) => { store[k] = v; } };
   figma.on = (name, f) => { events[name] = f; };
   figma.commitUndo = () => {};
+  figma.openExternal = (url) => { window.opened = url; };
   figma.base64Decode = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
   figma.createImage = (b) => ({ hash: "h" + b.length, getSizeAsync: async () => { const i = await createImageBitmap(new Blob([b])); return { width: i.width, height: i.height }; } });
   figma.showUI = (html, o) => { frame.style.width = o.width + "px"; frame.style.height = o.height + "px"; frame.src = "ui.html"; };
@@ -275,6 +279,25 @@ await new Promise((r) => setTimeout(r, 200));
 release();
 await wait(`$("#log").textContent.includes("cửa sổ kia") && !$("#send").disabled`);
 await run(`$("#input").value = ""; other.close()`);
+
+// A newer version: offered, installing (no messages meanwhile), and failed.
+assert.equal(await run(`$("#update").hidden`), true);
+await type("đang gõ");
+assert.equal(await run(`$("#send").disabled`), false);
+newest = "10.0.0";
+await click("#dot");
+await wait(`$("#update").textContent.includes("10.0.0 is available")`);
+await click("#card .actions button:last-child");
+await shot("19-co-ban-moi");
+await click("#update button");
+assert.equal(await run(`opened`), "https://github.com/ordinarist/figmate/releases/tag/v10.0.0");
+await click("#update .primary");
+await wait(`$("#update").textContent.startsWith("Updating to 10.0.0") && $("#send").disabled`);
+await shot("20-dang-cap-nhat");
+failInstall(new Error("x"));
+await wait(`$("#update").textContent.includes("did not work") && !$("#send").disabled`);
+await shot("21-cap-nhat-loi");
+await run(`$("#input").value = ""`);
 
 const dark = { text: "#fff", "text-secondary": "#b3b3b3", bg: "#2c2c2c", "bg-secondary": "#383838", border: "#444", "bg-selected": "#394360", "bg-brand": "#0c8ce9", "text-brand": "#7cc4f8", "text-component": "#d1a8ff", "text-warning": "#f7d15f", "text-success": "#79d297", "text-danger": "#fca397", "bg-danger-tertiary": "#4f3130" };
 await run(`d.documentElement.style.cssText = ${JSON.stringify(Object.entries(dark).map(([k, v]) => `--figma-color-${k}:${v}`).join(";"))}`);

@@ -1,4 +1,4 @@
-import type { Chat, ChatInfo, FileContext, ToBridge, ToUi } from "../../shared/protocol.ts";
+import type { Chat, ChatInfo, FileContext, ToBridge, ToUi, Update } from "../../shared/protocol.ts";
 import { chatView, stepText } from "./chat.ts";
 import { composer, type Draft } from "./composer.ts";
 import { $ } from "./dom.ts";
@@ -8,6 +8,7 @@ import { notesPanel, proposal } from "./notes.ts";
 import { picker } from "./picker.ts";
 import { healthLine, problem, statusCard, type Health } from "./status.ts";
 import { tooltips } from "./tip.ts";
+import { afterConnect, updateBar } from "./update.ts";
 
 declare const __TOKEN__: string;
 declare const __PORT__: number;
@@ -39,6 +40,7 @@ let cardOpen = false;
 /** Shown once the answer is complete, so it stays under it. */
 let proposed: string | null = null;
 let firstList = true;
+let update: Update | null = null;
 const health: Health = { connected: false, waited: false, status: null, bridge: null, plugin: __VERSION__ };
 
 const toFigma = (m: unknown) => parent.postMessage({ pluginMessage: m }, "*");
@@ -64,6 +66,11 @@ const drawCard = statusCard($("card"), {
   close: () => { cardOpen = false; refresh(); },
 });
 
+const drawUpdate = updateBar($("update"), {
+  install: () => toBridge({ type: "update" }),
+  notes: (version) => toFigma({ type: "release_notes", version }),
+});
+
 const isRunning = () => !!chat && (running === chat.id || mine === chat.id);
 
 function refresh() {
@@ -83,8 +90,10 @@ function refresh() {
   $("card").hidden = !(blocked || cardOpen);
   $("compose").hidden = blocked || screen !== "chat";
   if (blocked || cardOpen) drawCard(health);
+  const updating = update?.state === "installing";
+  drawUpdate(health.connected || updating ? update : null, busy, __VERSION__);
   const here = mine !== null && (mine === "new" || mine === chat?.id);
-  box.setState(here ? "mine" : busy || !health.connected || !context || !fileId ? "blocked" : "ready");
+  box.setState(here ? "mine" : busy || updating || !health.connected || !context || !fileId ? "blocked" : "ready");
   $("note").textContent = here ? "Claude is working…" : busy ? running === chat?.id ? "Claude is working in another window" : "Claude is working in another chat" : "";
   list.update({ items, running, current: chat?.id ?? null });
 }
@@ -134,6 +143,10 @@ function onBridge(m: ToUi) {
   switch (m.type) {
     case "ready":
       health.bridge = m.version;
+      update = afterConnect(update, m.version);
+      break;
+    case "update":
+      update = { version: m.version, state: m.state };
       break;
     case "status":
       health.status = { login: m.login, plan: m.plan };
@@ -256,7 +269,8 @@ function connect() {
       view.add({ role: "error", text: "The connection to Claude was lost. What was done so far is saved.", at: "" });
       endTurn(null);
     }
-    if (lost) setTimeout(waited, 5000);
+    // An update restarts the bridge, and may have to put the old one back.
+    if (lost) setTimeout(waited, update?.state === "installing" ? 90_000 : 5000);
     refresh();
     retry = setTimeout(connect, 2000);
   };

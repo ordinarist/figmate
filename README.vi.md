@@ -10,32 +10,24 @@ Chat với Claude ngay trong Figma: dựng bản mobile, sửa layout, hỏi v�
 
 - Máy Mac. Mới chỉ thử trên máy chip Apple.
 - [Figma Desktop](https://www.figma.com/downloads/)
-- [Node.js](https://nodejs.org) 22.18 trở lên
 - Gói Claude có kèm Claude Code
 
-Bạn không cần tự cài Claude Code, Figmate mang theo sẵn.
+Bạn không cần tự cài Claude Code hay Node.js, Figmate mang theo sẵn.
 
 ## Cài đặt
 
-**1. Tải mã về.** Giải nén `figmate-<phiên bản>.zip`, hoặc clone repo:
+**1. Chạy bộ cài.** Mở Terminal, dán dòng này rồi nhấn Enter:
 
 ```bash
-git clone https://github.com/ordinarist/figmate.git figmate
+curl -fsSL https://raw.githubusercontent.com/ordinarist/figmate/main/install.sh | bash
 ```
 
-**2. Chạy bộ cài** trong thư mục vừa có:
+Bộ cài tải bản mới nhất về `~/.figmate`, kèm một bản Node.js riêng, rồi đặt một phần chạy nền nhỏ (gọi là cầu nối) tự mở cùng máy. Nếu bạn chưa đăng nhập Claude, nó sẽ mở trình duyệt. Lần đầu cần tải vài trăm MB.
 
-```bash
-cd figmate
-bash install.sh
-```
-
-Bộ cài chép Figmate vào `~/.figmate/app`, cài thư viện, và đặt một phần chạy nền nhỏ (gọi là cầu nối) tự mở cùng máy. Nếu bạn chưa đăng nhập Claude, nó sẽ mở trình duyệt. Thêm `--dry-run` để xem trước các bước mà không thay đổi gì.
-
-**3. Thêm plugin vào Figma.** Chỉ làm một lần:
+**2. Thêm plugin vào Figma.** Chỉ làm một lần:
 
 1. Trong Figma Desktop, mở một file thiết kế rồi chọn **Plugins → Development → Import plugin from manifest…**
-2. Nhấn Cmd+Shift+G và dán `~/.figmate/app/dist/manifest.json`.
+2. Nhấn Cmd+Shift+G rồi Cmd+V. Bộ cài đã chép sẵn đường dẫn, là `~/.figmate/app/dist/manifest.json`.
 
 Từ đó, mở bằng **Plugins → Development → Figmate**.
 
@@ -43,7 +35,7 @@ Từ đó, mở bằng **Plugins → Development → Figmate**.
 
 | Muốn | Làm |
 |---|---|
-| Cập nhật | Tải bản mới, chạy lại `bash install.sh`, rồi mở lại plugin. Chat được giữ nguyên. |
+| Cập nhật | Khi có bản mới, plugin hiện một dòng báo. Bấm **Update**, chờ xong rồi mở lại plugin. Chat được giữ nguyên. Nếu bản mới không chạy được, Figmate tự quay về bản cũ. |
 | Đăng nhập lại | `bash ~/.figmate/app/install.sh --login` |
 | Gỡ | `bash ~/.figmate/app/install.sh --remove`. Chat vẫn còn ở `~/.figmate/chats`. |
 
@@ -69,13 +61,16 @@ Chấm tròn ở đầu cửa sổ: xanh lá là sẵn sàng, xanh dương là �
 
 | Trục trặc | Thử |
 |---|---|
-| "Can't reach Claude on this computer" | Chạy lại `bash ~/.figmate/app/install.sh`. Cách này cũng dùng khi bạn vừa đổi hoặc nâng cấp Node.js. |
+| "Can't reach Claude on this computer" | Chạy lại `bash ~/.figmate/app/install.sh`. |
 | Vẫn chưa nối được | Xem `~/.figmate/bridge.log`. |
+| "The update did not work" | Bấm **Try again**, hoặc chạy lại dòng lệnh cài ở trên. Chi tiết nằm trong `~/.figmate/update.log`. |
 | "Figmate was updated" | Đóng plugin rồi mở lại. |
 
 ## Phát triển tiếp
 
 ### Chuẩn bị môi trường
+
+Cần [Node.js](https://nodejs.org) 22.18 trở lên. Muốn cài từ mã của bạn thay cho bản phát hành, chạy `bash install.sh` trong thư mục repo.
 
 ```bash
 git clone https://github.com/ordinarist/figmate.git figmate
@@ -119,6 +114,7 @@ Nếu máy chưa từng đăng nhập Claude, chạy một lần trong thư mụ
 npm run typecheck
 npm test
 npm run test:ui     # giao diện thật trong Google Chrome chạy ẩn, Figma và Claude giả
+npm run test:install # cài, cập nhật, quay về bản cũ, gỡ: thật, nhưng tách khỏi Figmate đang cài
 npm run test:live   # Claude thật với Figma giả, tốn một ít hạn mức của gói
 ```
 
@@ -133,7 +129,7 @@ Plugin Figma  ⇄  WebSocket ở 127.0.0.1:3947  ⇄  cầu nối (Node.js)  ⇄
 | `src/plugin` | Plugin: `ui/` là cửa sổ, phần còn lại đọc và sửa file Figma |
 | `src/bridge` | Phần chạy nền: chat, mức AI, lời dặn, và các tool Claude được gọi |
 | `src/shared` | Các tin nhắn hai bên trao đổi |
-| `scripts` | Build, cài đặt, đóng gói |
+| `scripts` | Build, cài đặt, đóng gói, phát hành |
 | `test` | Test và Figma giả |
 | `docs/superpowers` | Spec và kế hoạch |
 
@@ -141,7 +137,9 @@ Plugin Figma  ⇄  WebSocket ở 127.0.0.1:3947  ⇄  cầu nối (Node.js)  ⇄
 
 1. Đổi `version` trong `package.json` rồi chạy `npm install --package-lock-only`.
 2. Ghi thay đổi vào [CHANGELOG.md](CHANGELOG.md) và commit.
-3. Chạy `git tag -a vX.Y.Z -m X.Y.Z`, rồi `npm run pack`. File zip nằm trong `release/`.
+3. Trên nhánh `main`, chạy `npm run release`. Lệnh này chạy các bài kiểm tra, gắn tag, đóng gói, đẩy lên GitHub và tạo bản phát hành. Thêm `-- --dry-run` để chỉ kiểm tra.
+
+Cần [GitHub CLI](https://cli.github.com) đã đăng nhập tài khoản có quyền ghi vào repo. Mọi máy đã cài Figmate sẽ thấy bản mới trong vòng một ngày.
 
 Giữ nguyên `id` trong `src/plugin/manifest.json`. Figma gắn dữ liệu lưu trong từng file với mã này, nên đổi là mất liên kết tới các chat đang có.
 
@@ -150,6 +148,7 @@ Giữ nguyên `id` trong `src/plugin/manifest.json`. Figma gắn dữ liệu lư
 - Tin nhắn, ảnh và những phần thiết kế Claude đọc được gửi tới Anthropic qua tài khoản Claude của chính bạn.
 - Chat và ảnh cũng được lưu trên máy ở `~/.figmate/chats`. Xoá chat là xoá cả ảnh.
 - Cầu nối chỉ nghe trên `127.0.0.1` và từ chối kết nối không có mã bí mật. Mỗi máy có mã riêng, nằm trong `dist/`, nên đừng gửi thư mục đó cho ai.
+- Mỗi ngày một lần, khi plugin mở, cầu nối hỏi GitHub xem có bản mới không. Nó không gửi gì về bạn hay thiết kế, và chỉ cài khi bạn bấm **Update**.
 - Claude chỉ có tool Figma, không chạy được lệnh shell và không đọc được file trên máy.
 
 ## Giấy phép

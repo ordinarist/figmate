@@ -103,7 +103,14 @@ export type ToBridge =
   | { type: "chat_rename"; chatId: string; title: string }
   | { type: "turn_frames"; chatId: string; frames: NodeRef[] }
   | { type: "conventions_save"; text: string }
-  | { type: "status_check" };
+  | { type: "status_check" }
+  /** Install the version that was offered. */
+  | { type: "update" };
+
+export interface Update {
+  version: string;
+  state: "available" | "installing" | "failed";
+}
 
 export interface TurnUsage {
   seconds: number;
@@ -115,6 +122,7 @@ export interface TurnUsage {
 
 export type ToUi =
   | { type: "ready"; version: string }
+  | ({ type: "update" } & Update)
   | ({ type: "status" } & ClaudeStatus)
   | { type: "chats"; items: ChatInfo[]; running: string | null }
   | { type: "chat_opened"; chat: Chat }

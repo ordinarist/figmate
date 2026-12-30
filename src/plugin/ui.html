@@ -70,6 +70,8 @@
   #card p { margin: 2px 0 6px; } #card code { display: block; padding: 6px 8px; overflow-wrap: anywhere; user-select: all; }
   .actions { display: flex; gap: 6px; margin-top: 8px; }
 
+  #update { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; flex: none; padding: 6px 12px; border-bottom: 1px solid var(--line); background: var(--picked); } #update span { flex: 1 1 150px; }
+
   #compose { position: relative; flex: none; padding: 8px 12px 12px; border-top: 1px solid var(--line); }
   #chips { display: flex; flex-wrap: wrap; gap: 4px; max-height: 86px; overflow-y: auto; margin-bottom: 6px; font-size: 12px; color: var(--soft); }
   .chip { display: inline-flex; align-items: center; max-width: 100%; min-height: 24px; border: 1px solid transparent; border-radius: 5px; background: var(--picked); color: var(--text); }
@@ -119,6 +121,7 @@
   <button id="new" data-tip="New chat" aria-label="New chat"></button>
   <button id="mini" data-tip="Shrink to a small bar" aria-label="Shrink to a small bar"></button>
 </header>
+<section id="update" role="status" hidden></section>
 <main id="log" aria-live="polite"></main>
 <section id="list" hidden></section>
 <section id="notes" hidden></section>

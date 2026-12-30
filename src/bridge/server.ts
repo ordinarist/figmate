@@ -1,6 +1,6 @@
 import { timingSafeEqual } from "node:crypto";
 import { WebSocketServer, type WebSocket } from "ws";
-import type { Chat, ChatMessage, ClaudeStatus, NodeRef, PickedLevel, ToBridge, ToolReply, ToUi, TurnUsage } from "../shared/protocol.ts";
+import type { Chat, ChatMessage, ClaudeStatus, NodeRef, PickedLevel, ToBridge, ToolReply, ToUi, TurnUsage, Update } from "../shared/protocol.ts";
 import { ChatStore } from "./chats.ts";
 import { resolveLevel, type PickLevel } from "./levels.ts";
 import { buildPrompt, withHistory } from "./prompt.ts";
@@ -40,14 +40,36 @@ export interface ServerOptions {
   /** Chooses the level for Auto. */
   pick?: PickLevel;
   checkClaude?: () => Promise<ClaudeStatus>;
+  /** Left out when this bridge is not the installed one. */
+  updates?: { check: (byHand?: boolean) => Promise<string | null>; install: (version: string) => Promise<void> };
   /** Deletes the Claude session of a removed chat. */
   forget?: (sessionId: string) => Promise<void>;
 }
 
-export function startServer({ port, token, version, chatsDir, log = () => {}, onTurn, toolTimeoutMs = TOOL_TIMEOUT_MS, run = runTurn, pick = async () => null, checkClaude, forget }: ServerOptions): WebSocketServer {
+export function startServer({ port, token, version, chatsDir, log = () => {}, onTurn, toolTimeoutMs = TOOL_TIMEOUT_MS, run = runTurn, pick = async () => null, checkClaude, updates, forget }: ServerOptions): WebSocketServer {
   /** One turn per file, even when the file is open in two windows. */
   const running = new Map<string, Chat>();
   const windows = new Map<string, Set<(m: ToUi) => void>>();
+  const everyone = new Set<(m: ToUi) => void>();
+  let update: Update | null = null;
+  const setUpdate = (u: Update) => {
+    update = u;
+    for (const tell of everyone) tell({ type: "update", ...u });
+  };
+  const lookForUpdate = async (byHand = false) => {
+    const version = await updates?.check(byHand);
+    if (version && update?.state !== "installing" && update?.version !== version) setUpdate({ version, state: "available" });
+  };
+  const install = () => {
+    if (!updates || !update || update.state === "installing") return;
+    const { version } = update;
+    setUpdate({ version, state: "installing" });
+    log(`Đang cập nhật lên bản ${version}.`);
+    updates.install(version).catch((err) => {
+      log(`Không cập nhật được: ${err.message}`);
+      setUpdate({ version, state: "failed" });
+    });
+  };
   const wss = new WebSocketServer({
     host: "127.0.0.1",
     port,
@@ -64,6 +86,7 @@ export function startServer({ port, token, version, chatsDir, log = () => {}, on
     const send = (m: ToUi) => {
       if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(m));
     };
+    everyone.add(send);
     const pending = new Map<number, (r: ToolReply) => void>();
     let seq = 0;
     let turn: AbortController | null = null;
@@ -106,6 +129,7 @@ export function startServer({ port, token, version, chatsDir, log = () => {}, on
       if (!isChatRequest(msg)) return refuse("This message could not be read. Close the plugin and open it again.");
       if (msg.images.length > MAX_IMAGES) return refuse(`You can attach up to ${MAX_IMAGES} images per message.`);
       if (!msg.images.every((i) => IMAGE_TYPES.includes(i?.mime) && typeof i.data === "string" && (!i.original || (ORIGINAL_TYPES.includes(i.original.mime) && typeof i.original.data === "string")))) return refuse("Only PNG, JPEG and WebP images can be attached.");
+      if (update?.state === "installing") return refuse("Figmate is updating. Send this again when it has finished.");
       const { id: fileId, store } = file;
       if (turn || running.has(fileId)) return refuse("Claude is busy with another chat in this file. Wait for it, or press Stop.");
       const current = msg.chatId ? store.get(msg.chatId) : store.create(msg.text, msg.level, msg.effort);
@@ -225,6 +249,8 @@ export function startServer({ port, token, version, chatsDir, log = () => {}, on
       send({ type: "conventions", text: file.store.conventions() });
       send({ type: "chats", items: file.store.list(), running: running.get(fileId)?.id ?? null });
       sendStatus();
+      if (update) send({ type: "update", ...update });
+      void lookForUpdate();
     };
 
     const handle = (msg: ToBridge) => {
@@ -236,7 +262,15 @@ export function startServer({ port, token, version, chatsDir, log = () => {}, on
           refuse("The chat could not be saved on this computer. Check the free disk space and try again.");
         });
       }
-      if (msg.type === "status_check") return sendStatus();
+      if (msg.type === "status_check") {
+        void lookForUpdate(true);
+        return sendStatus();
+      }
+      if (msg.type === "update") {
+        // Installing restarts the bridge, which would cut the answer off.
+        if (running.size) return send({ type: "error", text: "Claude is still working, maybe in another file. Update when it has finished." });
+        return install();
+      }
       if (msg.type === "tool_result") return pending.get(msg.id)?.(msg.reply);
       if (msg.type === "stop") {
         turn?.abort();
@@ -290,6 +324,7 @@ export function startServer({ port, token, version, chatsDir, log = () => {}, on
     ws.on("error", (err) => log(`Lỗi kết nối: ${err.message}`));
     ws.on("close", () => {
       log("Plugin đã ngắt kết nối.");
+      everyone.delete(send);
       leave();
       turn?.abort();
       settleAll("The plugin was closed.");

@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { nodeOk, plist } from "../scripts/install.mjs";
+import { changelogSection } from "../scripts/release.mjs";
 
 const root = join(import.meta.dirname, "..");
 const temp = () => mkdtempSync(join(tmpdir(), "fcr-"));
@@ -78,4 +80,82 @@ test("the build runs through a symlinked path too", () => {
   symlinkSync(join(dir, "real"), join(dir, "link"));
   execFileSync(process.execPath, [join(dir, "link", "scripts/build.mjs")], { env: { ...process.env, HOME: dir }, stdio: "pipe" });
   assert.deepEqual(readdirSync(join(dir, "real", "dist")).sort(), ["code.js", "manifest.json", "ui.html"]);
+});
+
+/** The installer with GitHub and nodejs.org replaced by a folder. */
+function offline(files: string, sum = "0".repeat(64)) {
+  const text = readFileSync(join(root, "install.sh"), "utf8");
+  const changed = text.replaceAll("https://github.com/ordinarist/figmate", `file://${files}`).replaceAll("https://nodejs.org/dist", `file://${files}`).replace("=https", "=file").replace(/\b[0-9a-f]{64}\b/g, sum);
+  assert.equal(changed.match(/https:\/\/(github|nodejs)\.[a-z]+\/(ordinarist|dist)/), null);
+  return changed;
+}
+const pipe = (script: string, home: string, args: string[] = [], cwd = root) => spawnSync("/bin/bash", ["-s", "--", ...args], { cwd, input: script, env: { HOME: home, PATH: "/usr/bin:/bin" }, encoding: "utf8" });
+function fakeRelease(files: string, path: string) {
+  const at = join(files, "releases", path);
+  mkdirSync(at, { recursive: true });
+  const app = join(temp(), "figmate-1.2.3");
+  mkdirSync(join(app, "scripts"), { recursive: true });
+  writeFileSync(join(app, "scripts/install.mjs"), "");
+  writeFileSync(join(app, "install.sh"), `echo "from ${path}: $*"\nexit "\${FAKE_EXIT:-0}"\n`);
+  execFileSync("zip", ["-qr", join(at, "figmate.zip"), "figmate-1.2.3"], { cwd: join(app, "..") });
+}
+
+test("piped into bash, the newest release is downloaded and installed", () => {
+  const files = temp();
+  fakeRelease(files, "latest/download");
+  // Started inside a checkout, which must not be mistaken for the source.
+  const r = pipe(offline(files), temp());
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /from latest\/download: $/m);
+});
+
+test("an update installs exactly the version asked for, without questions", () => {
+  const files = temp();
+  fakeRelease(files, "download/v1.2.3");
+  const dir = temp();
+  // The installed copy has its own source next to it and must still download.
+  cpSync(join(root, "scripts"), join(dir, "scripts"), { recursive: true });
+  writeFileSync(join(dir, "install.sh"), offline(files));
+  const go = (v: string) => spawnSync("/bin/bash", [join(dir, "install.sh"), "--update", v], { env: { HOME: temp(), PATH: "/usr/bin:/bin" }, encoding: "utf8" });
+  assert.match(go("1.2.3").stdout, /from download\/v1\.2\.3: --quiet$/m);
+  for (const bad of ["1.2.4", "../../x", ""]) assert.notEqual(go(bad).status, 0, bad);
+});
+
+test("a script cut off while downloading does nothing", () => {
+  const home = temp();
+  const whole = offline(temp());
+  const r = pipe(whole.slice(0, whole.trimEnd().lastIndexOf("\n")), home);
+  assert.equal(r.stdout, "");
+  assert.deepEqual(readdirSync(home), []);
+});
+
+test("Node comes along by itself, and only if it is the expected file", () => {
+  const files = temp(), home = temp(), source = temp();
+  const version = /^NODE=(v\S+)/m.exec(readFileSync(join(root, "install.sh"), "utf8"))![1]!;
+  const name = `node-${version}-darwin-${process.arch}`;
+  mkdirSync(join(files, "x", name, "bin"), { recursive: true });
+  mkdirSync(join(files, version));
+  writeFileSync(join(files, "x", name, "bin/node"), '#!/bin/bash\n[ "$1" = -e ] || echo "ran $*"\n', { mode: 0o755 });
+  const tar = join(files, version, `${name}.tar.gz`);
+  execFileSync("tar", ["-czf", tar, "-C", join(files, "x"), name]);
+  mkdirSync(join(source, "scripts"));
+  writeFileSync(join(source, "scripts/install.mjs"), "");
+  const go = (sum: string) => {
+    writeFileSync(join(source, "install.sh"), offline(files, sum));
+    return spawnSync("/bin/bash", [join(source, "install.sh")], { env: { HOME: home, PATH: "/usr/bin:/bin" }, encoding: "utf8" });
+  };
+  const wrong = go("0".repeat(64));
+  assert.notEqual(wrong.status, 0);
+  assert.doesNotMatch(wrong.stdout, /ran/);
+  assert.deepEqual(readdirSync(join(home, ".figmate/node")), []);
+  const right = go(createHash("sha256").update(readFileSync(tar)).digest("hex"));
+  assert.match(right.stdout, /ran .*install\.mjs/, right.stderr);
+  assert.deepEqual(readdirSync(join(home, ".figmate/node")), [version]);
+});
+
+test("release notes are the section of that version only", () => {
+  const log = "# Thay đổi\n\n## 1.1.0 — 2027-01-02\n\n- Mới\n\n## 1.0.0 — 2027-01-01\n\n- Cũ\n";
+  assert.equal(changelogSection(log, "1.1.0"), "- Mới");
+  assert.equal(changelogSection(log, "1.0.0"), "- Cũ");
+  assert.throws(() => changelogSection(log, "1.0"), /CHANGELOG/);
 });

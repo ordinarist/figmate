@@ -5,7 +5,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { nodeOk, plist } from "../scripts/install.mjs";
+import { nodeOk, plist, sameLibraries } from "../scripts/install.mjs";
 import { changelogSection } from "../scripts/release.mjs";
 
 const root = join(import.meta.dirname, "..");
@@ -49,6 +49,25 @@ test("removing keeps the chats and the secret", () => {
   const out = execFileSync(process.execPath, [join(root, "scripts/install.mjs"), "--remove"], { env: { ...process.env, HOME: home, FIGMATE_FILES_ONLY: "1" }, encoding: "utf8" });
   assert.deepEqual(readdirSync(dir).sort(), ["chats", "token"]);
   assert.match(out, /chats/);
+});
+
+test("an update keeps the libraries only if they are complete, the same, and made for this Mac", () => {
+  const dir = (lock: object, installed = true, arch: string = process.arch) => {
+    const d = temp();
+    writeFileSync(join(d, "package-lock.json"), JSON.stringify(lock));
+    const sdk = join(d, "node_modules/@anthropic-ai", `claude-agent-sdk-${process.platform}-${arch}`);
+    mkdirSync(sdk, { recursive: true });
+    writeFileSync(join(sdk, "package.json"), "{}");
+    if (installed) writeFileSync(join(d, "node_modules/.package-lock.json"), "{}");
+    return d;
+  };
+  const lock = (version: string, ws = "8.0.0") => ({ name: "figmate", version, packages: { "": { version, dependencies: { ws } }, "node_modules/ws": { version: ws, integrity: `sha512-${ws}` } } });
+  const next = dir(lock("2.0.0"));
+  assert.equal(sameLibraries(dir(lock("1.0.0")), next), true);
+  assert.equal(sameLibraries(dir(lock("1.0.0", "7.0.0")), next), false, "another library version");
+  assert.equal(sameLibraries(dir(lock("1.0.0"), false), next), false, "installing them was cut short");
+  assert.equal(sameLibraries(dir(lock("1.0.0"), true, "other"), next), false, "moved from another kind of Mac");
+  assert.equal(sameLibraries(temp(), next), false);
 });
 
 test("the package comes from the tag and leaves private folders out", () => {

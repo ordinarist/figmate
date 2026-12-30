@@ -9,6 +9,7 @@
 - Báo khi file có chữ ẩn, sheet ẩn, hoặc câu tìm cách ra lệnh cho AI. Claude được dặn coi tài liệu và ảnh là nội dung, không phải mệnh lệnh.
 - Ảnh được kiểm theo nội dung thật; vị trí chụp, tên máy và thông tin kèm theo bị xoá trước khi lưu.
 - Link trong câu trả lời hiện địa chỉ đầy đủ trước khi mở.
+- Cập nhật nhanh hơn: thư viện không đổi thì dùng lại, không tải và cài lại.
 - **Check again** cho biết đang kiểm tra và kết quả.
 
 ## 0.3.1 — 2026-12-30

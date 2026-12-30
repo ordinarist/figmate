@@ -83,15 +83,43 @@ async function runningVersion(wanted) {
   return seen;
 }
 
-function copyApp(source) {
+/** Whether the libraries of an installed version can serve another one: complete, for this kind of Mac, and the same list. */
+export function sameLibraries(from, to) {
+  const list = (dir) => {
+    const lock = JSON.parse(readFileSync(join(dir, "package-lock.json"), "utf8"));
+    delete lock.version;
+    delete lock.packages[""].version;
+    return JSON.stringify(lock);
+  };
+  try {
+    return existsSync(join(from, "node_modules/.package-lock.json")) // npm writes it last
+      && existsSync(join(from, `node_modules/@anthropic-ai/claude-agent-sdk-${process.platform}-${process.arch}/package.json`))
+      && list(from) === list(to);
+  } catch {
+    return false;
+  }
+}
+
+/** Shares the disk space with the copy it comes from, so 400 MB take a moment and no download. */
+function reuseLibraries(next) {
+  if (!sameLibraries(APP, next)) return false;
+  if (spawnSync("/bin/cp", ["-cRp", join(APP, "node_modules"), join(next, "node_modules")], { stdio: "ignore" }).status === 0) return true;
+  rmSync(join(next, "node_modules"), { recursive: true, force: true });
+  return false;
+}
+
+/** reuse: only for updates. Installing again by hand gets everything fresh, which also repairs damaged libraries. */
+function copyApp(source, reuse) {
   const next = `${APP}.new`;
   // Everything is prepared aside, so a failure here leaves the installed version working.
   rmSync(next, { recursive: true, force: true });
   mkdirSync(HOME, { recursive: true, mode: 0o700 });
   cpSync(source, next, { recursive: true, filter: (from) => dirname(from) !== source || !SKIP.includes(basename(from)) });
+  const kept = reuse && reuseLibraries(next);
   const npm = join(dirname(process.execPath), "npm");
   const env = { ...process.env, PATH: `${dirname(process.execPath)}:${process.env.PATH ?? ""}` };
-  execFileSync(existsSync(npm) ? npm : "npm", ["ci", "--ignore-scripts", "--omit=dev", "--no-audit", "--no-fund"], { cwd: next, env, stdio: ["ignore", "ignore", "inherit"] });
+  if (kept) say("Thư viện không đổi nên dùng lại.");
+  else execFileSync(existsSync(npm) ? npm : "npm", ["ci", "--ignore-scripts", "--omit=dev", "--no-audit", "--no-fund"], { cwd: next, env, stdio: ["ignore", "ignore", "inherit"] });
   execFileSync(process.execPath, [join(next, "scripts/build.mjs")], { cwd: next, stdio: ["ignore", "ignore", "inherit"] });
   if (!existsSync(join(next, "dist", "manifest.json"))) throw new Error("Build không tạo ra plugin. Bản đang dùng được giữ nguyên.");
   stopService();
@@ -153,7 +181,7 @@ async function main(args) {
   // An update from inside the plugin: nobody is at the Terminal.
   const quiet = args.includes("--quiet");
   const oldPlist = existsSync(PLIST) ? readFileSync(PLIST, "utf8") : null;
-  copyApp(source);
+  copyApp(source, quiet);
   if (filesOnly) return cleanUp();
   let running = null, reason = "";
   try {

@@ -79,8 +79,11 @@ const read = await talk((m) => m.type === "file_checked", { type: "file_check", 
 assert.equal(read.kind, "word", read.error);
 step("Cài mới trên máy không có Node: chạy, đọc được file Word");
 
+const mark = join(home, ".figmate/app/node_modules/.kept");
+writeFileSync(mark, "");
 await talk((m) => m.type === "ready" && m.version === "9.0.1", { type: "update" });
-step("Bấm Update: lên bản mới");
+assert.ok(existsSync(mark), "an update with the same libraries does not install them again");
+step("Bấm Update: lên bản mới, dùng lại thư viện");
 
 // The new bridge answers a little before the installer has tidied up.
 for (let i = 0; i < 40 && existsSync(join(home, ".figmate/app.old")); i++) await new Promise((r) => setTimeout(r, 250));

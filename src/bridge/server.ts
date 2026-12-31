@@ -1,12 +1,13 @@
 import { randomUUID, timingSafeEqual } from "node:crypto";
 import { WebSocketServer, type WebSocket } from "ws";
-import type { Chat, ChatMessage, ClaudeStatus, NodeRef, PickedLevel, Point, ToBridge, ToolReply, ToUi, TurnUsage, Update } from "../shared/protocol.ts";
+import { CLOSE_IMAGES, MAX_FILE_BYTES, MAX_FILES, MAX_IMAGES } from "../shared/protocol.ts";
+import type { Chat, ChatMessage, ClaudeStatus, FileKind, LibraryItem, NodeRef, PickedLevel, Point, ToBridge, ToolReply, ToUi, TurnUsage, Update } from "../shared/protocol.ts";
+import { fold } from "../plugin/fold.ts";
 import { ChatStore } from "./chats.ts";
 import { checkFile } from "./files/check.ts";
-import type { ReadFile } from "./files/read.ts";
 import { resolveLevel, type PickLevel } from "./levels.ts";
-import { checkPicture } from "./pictures.ts";
-import { buildPrompt, pointsToFix, unseenReviews, withHistory } from "./prompt.ts";
+import { checkPicture, pictureType } from "./pictures.ts";
+import { buildPrompt, libraryList, pointsToFix, unseenReviews, withHistory } from "./prompt.ts";
 import type { CallPlugin } from "./tools.ts";
 import { isLostSession, runTurn, type TurnEvent } from "./turn.ts";
 import type { updateChecker } from "./update.ts";
@@ -23,17 +24,13 @@ type ChatRequest = Extract<ToBridge, { type: "chat" }>;
 const LEVELS = ["auto", "basic", "balanced", "deep"];
 const EFFORTS = ["auto", "low", "medium", "high"];
 
-const MAX_IMAGES = 5;
-const MAX_FILES = 5;
-/** For one file, and for all PDFs of a message: more does not fit in one request to Claude. */
-const MAX_FILE_BYTES = 20 * 1024 * 1024;
 /** Characters read_file gives at once. */
 const FILE_PART = 30_000;
 const THUMB = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/;
 const cleanName = (name: unknown) => String(name).replace(/[\p{Cc}\p{Cf}]/gu, "").trim().slice(-120) || "file";
 
 function isChatRequest(m: ChatRequest): boolean {
-  return typeof m.text === "string" && (m.chatId === null || typeof m.chatId === "string") && [m.nodes, m.tokens, m.images].every(Array.isArray) && (m.files === undefined || Array.isArray(m.files))
+  return typeof m.text === "string" && (m.chatId === null || typeof m.chatId === "string") && [m.nodes, m.tokens, m.attach].every(Array.isArray)
     && typeof m.context?.page?.id === "string" && LEVELS.includes(m.level) && EFFORTS.includes(m.effort);
 }
 
@@ -101,8 +98,6 @@ export function startServer({ port, token, version, chatsDir, log = () => {}, on
     const pending = new Map<number, (r: ToolReply) => void>();
     let seq = 0;
     let turn: AbortController | null = null;
-    /** Files that were read and may be sent, by the id the window gave them. */
-    const checked = new Map<string, { name: string; bytes: Buffer; read: ReadFile }>();
     let reading: Promise<unknown> = Promise.resolve();
 
     let file: { id: string; store: ChatStore } | null = null;
@@ -141,14 +136,14 @@ export function startServer({ port, token, version, chatsDir, log = () => {}, on
     const chat = async (msg: ChatRequest) => {
       if (!file) return refuse("Figmate is not ready yet. Close the plugin and open it again.");
       if (!isChatRequest(msg)) return refuse("This message could not be read. Close the plugin and open it again.");
-      if (msg.images.length > MAX_IMAGES) return refuse(`You can attach up to ${MAX_IMAGES} images per message.`);
-      const files = (msg.files ?? []).map((id) => checked.get(id)!);
+      const { library } = file.store;
+      const attached = [...new Set(msg.attach)].map((n) => library.get(n)!);
+      if (attached.includes(undefined!)) return refuse("One of the attached files is no longer in the Library. Remove it and send again.");
+      const images = attached.filter((i) => i.kind === "image"), files = attached.filter((i) => i.kind !== "image");
+      if (images.length > MAX_IMAGES) return refuse(`You can attach up to ${MAX_IMAGES} images per message.`);
       if (files.length > MAX_FILES) return refuse(`You can attach up to ${MAX_FILES} files per message.`);
-      if (files.includes(undefined!)) return refuse("The files are no longer ready. Remove them and attach them again.");
-      const pdfs = files.filter((f) => f.read.kind === "pdf");
-      if (pdfs.reduce((sum, f) => sum + f.bytes.length, 0) > MAX_FILE_BYTES) return refuse("These PDFs are too large together. Send them in separate messages.");
-      const pictures = msg.images.map((i) => ({ seen: checkPicture(i?.mime, i?.data, 1568), original: i?.original && checkPicture(i.original.mime, i.original.data, 4096) }));
-      if (pictures.some((p) => !p.seen || p.original === null)) return refuse("One of the images is damaged, or is not a real PNG, JPEG or WebP image.");
+      const pdfs = files.filter((f) => f.kind === "pdf");
+      if (pdfs.reduce((sum, f) => sum + f.bytes, 0) > MAX_FILE_BYTES) return refuse("These PDFs are too large together. Send them in separate messages.");
       if (update?.state === "installing") return refuse("Figmate is updating. Send this again when it has finished.");
       const { id: fileId, store } = file;
       if (turn || running.has(fileId)) return refuse("Claude is busy with another chat in this file. Wait for it, or press Stop.");
@@ -165,10 +160,11 @@ export function startServer({ port, token, version, chatsDir, log = () => {}, on
       running.set(fileId, current);
       const past = [...current.messages];
       const nodes = msg.nodes.slice(0, 50);
-      const thumbs = msg.images.map((i) => i.thumb).filter((t) => typeof t === "string" && t.length < 60_000 && THUMB.test(t));
+      const thumbs = images.map((i) => library.part(i.number, "thumb").toString());
       const now = () => new Date().toISOString();
       Object.assign(current, { level: msg.level, effort: msg.effort });
-      const question: ChatMessage = { role: "user", text: msg.text, at: now(), ...(review ? { review } : {}), ...(nodes.length ? { nodes } : {}), ...(thumbs.length ? { thumbs } : {}) };
+      const question: ChatMessage = { role: "user", text: msg.text, at: now(), ...(review ? { review } : {}), ...(nodes.length ? { nodes } : {}), ...(thumbs.length ? { thumbs, images: images.map((i) => i.number) } : {}),
+        ...(files.length ? { files: files.map(({ number, name, kind, pages }) => ({ number, name, kind: kind as FileKind, ...(pages ? { pages } : {}) })) } : {}) };
       current.messages.push(question);
       const answer: ChatMessage = { role: "assistant", text: "", at: now(), ...(review ? { review } : {}) };
       const save = () => store.save(current);
@@ -199,6 +195,14 @@ export function startServer({ port, token, version, chatsDir, log = () => {}, on
         }
       };
       const callFigma = callFor(chatId);
+      const look = (i: LibraryItem, among: number) => {
+        const data = library.part(i.number, among > CLOSE_IMAGES ? "small" : "seen");
+        return { label: `Image ${i.number}: ${i.name}`, mime: pictureType(data), data: data.toString("base64") };
+      };
+      const noPicture = (numbers: number[]): ToolReply => {
+        const known = (review ? images : library.items().filter((i) => i.kind === "image")).map((i) => i.number);
+        return { ok: false, error: `There is no picture ${numbers.join(", ")}. ${known.length ? `Pictures: ${known.join(", ")}.` : "There are no pictures yet."}` };
+      };
       const call: CallPlugin = async (name, args) => {
         const step = { text: typeof args.summary === "string" ? args.summary : name, ok: false };
         answering();
@@ -226,18 +230,33 @@ export function startServer({ port, token, version, chatsDir, log = () => {}, on
           return { ok: true, value: { shown: items.length, ...(unknown.length ? { unknown_layers: unknown } : {}) } };
         }
         if (name === "read_file") {
-          const known = current.files?.find((f) => f.number === args.number);
-          const text = known && store.fileText(chatId, known.number);
-          if (!known || !text) return { ok: false, error: known ? "A PDF is only visible in the message it came with. Ask the user to attach it again if you need it." : `There is no such file. This chat has: ${current.files?.map((f) => `${f.number} "${f.name}"`).join(", ") || "none"}.` };
+          const old = current.files?.find((f) => f.number === args.number);
+          const known = old ?? library.get(args.number);
+          if (!known) return { ok: false, error: `There is no file ${args.number}. The library has: ${library.items().filter((i) => i.kind !== "image").map((f) => `${f.number} "${f.name}"`).join(", ") || "no documents"}.` };
+          if (known.kind === "image") return { ok: false, error: "This is a picture. Use view_images." };
+          if (known.kind === "pdf") return { ok: false, error: "A PDF is only visible in the message it is attached to. Ask the user to pick it in the Library and attach it." };
+          const text = old ? store.fileText(chatId, old.number) ?? "" : library.part(known.number, "txt").toString();
           const from = Number(args.from ?? 0), to = Math.min(text.length, from + FILE_PART);
           step.ok = true;
           return { ok: true, value: { file: known.name, characters: `${from}-${to} of ${text.length}`, text: text.slice(from, to) } };
         }
         if (name === "place_image") {
-          const { number, ...rest } = args;
-          const known = current.images?.map((i) => i.number) ?? [];
-          if (!known.includes(number as number)) return { ok: false, error: known.length ? `There is no image ${number}. This chat has: ${known.join(", ")}.` : "The user has not attached any image to this chat." };
-          args = { data: store.image(chatId, number as number), ...rest };
+          const { number, ...rest } = args as { number: number };
+          const old = current.images?.some((i) => i.number === number);
+          if (!old && library.get(number)?.kind !== "image") return noPicture([number]);
+          args = { data: old ? store.image(chatId, number) : library.part(number).toString("base64"), ...rest };
+        }
+        if (name === "view_images") {
+          const numbers = [...new Set(args.numbers as number[])];
+          const wrong = numbers.filter((n) => library.get(n)?.kind !== "image" || (review && !images.some((i) => i.number === n)));
+          if (wrong.length) return noPicture(wrong);
+          step.ok = true;
+          return { ok: true, value: undefined, pictures: numbers.map((n) => look(library.get(n)!, numbers.length)) };
+        }
+        if (name === "list_library") {
+          const q = fold(String(args.query ?? ""));
+          step.ok = true;
+          return { ok: true, value: library.items().filter((i) => fold(i.name).includes(q)).map(({ at: _, bytes: _b, notes: _n, ...i }) => i) };
         }
         const reply = await callFigma(name, args);
         step.ok = reply.ok;
@@ -246,11 +265,7 @@ export function startServer({ port, token, version, chatsDir, log = () => {}, on
 
       let usage: TurnUsage | null = null;
       try {
-        const attached = pictures.flatMap(({ original: o }) => (o ? [store.addImage(current, { ...o, data: o.data.toString("base64") })] : []));
-        if (attached.length) question.images = attached.map((i) => i.number);
-        const documents = files.map(({ name, bytes, read }) => ({ ...store.addFile(current, { name, kind: read.kind, ...(read.pages ? { pages: read.pages } : {}) }, bytes, read.text), text: read.text }));
-        if (documents.length) question.files = documents.map(({ text: _, ...f }) => f);
-        for (const id of msg.files ?? []) checked.delete(id);
+        const documents = (question.files ?? []).map((f) => ({ ...f, text: f.kind === "pdf" ? "" : library.part(f.number, "txt").toString() }));
         if (list) list.sent = [...new Set([...list.sent, ...ticked])];
         store.save(current);
         chatsChanged();
@@ -258,25 +273,29 @@ export function startServer({ port, token, version, chatsDir, log = () => {}, on
         const stopped = new Promise<null>((resolve) => abort.signal.addEventListener("abort", () => resolve(null), { once: true }));
         const picked = review
           ? { level: msg.level === "auto" ? ("balanced" as const) : msg.level, auto: msg.level === "auto" }
-          : await resolveLevel(msg.level, current.lastLevel, () => Promise.race([pick(msg.text, nodes, msg.images.length, abort.signal), stopped]));
+          : await resolveLevel(msg.level, current.lastLevel, () => Promise.race([pick(msg.text, nodes, images.length, abort.signal), stopped]));
         if (abort.signal.aborted) return;
         if (!review) current.lastLevel = picked.level;
         send({ type: "turn_level", chatId, ...picked });
         const focus = review ? msg.text.replace(/^\s*\/review(?=\s|$)/i, "").trim() : "";
         const text = review ? `Review the selected layers.${focus ? ` Focus on: ${focus}` : ""}` : msg.text;
-        const plain = (list ? pointsToFix(ticked.map((i) => list.items[i]!)) : "") + buildPrompt(text, nodes, msg.tokens.slice(0, 50), attached, msg.context, store.conventions(), documents);
+        // The list of the library is long, so it is sent only when it changed since Claude was last told.
+        const items = library.items();
+        const listed = items.map((i) => i.number).join();
+        const plain = (tell: boolean) => (list ? pointsToFix(ticked.map((i) => list.items[i]!)) : "") + buildPrompt(text, nodes, msg.tokens.slice(0, 50), images, msg.context, store.conventions(), documents, !review && tell ? libraryList(items) : "");
         // Without a Claude session, earlier messages are only in our own copy.
-        const prompt = review ? plain : current.sessionId ? unseenReviews(past) + plain : withHistory(plain, past);
-        const input = { chat: review ? { sessionId: null } : current, review, prompt, images: msg.images.map((m, i) => ({ ...m, data: pictures[i]!.seen!.data.toString("base64") })), documents: pdfs.map((f) => ({ name: f.name, data: f.bytes.toString("base64") })), level: picked.level, effort: msg.effort };
+        const prompt = !review && current.sessionId ? unseenReviews(past) + plain(listed !== (current.librarySeen ?? "")) : review ? plain(false) : withHistory(plain(!!items.length), past);
+        const input = { chat: review ? { sessionId: null } : current, review, prompt, images: images.map((i) => look(i, images.length)), documents: pdfs.map((f) => ({ name: f.name, data: library.part(f.number).toString("base64") })), level: picked.level, effort: msg.effort };
         try {
           usage = await run(input, call, emit, abort);
         } catch (err) {
           if (review || !current.sessionId || !isLostSession(err)) throw err;
           current.sessionId = null;
-          usage = await run({ ...input, prompt: withHistory(plain, past) }, call, emit, abort);
+          usage = await run({ ...input, prompt: withHistory(plain(!!items.length), past) }, call, emit, abort);
         }
         // A PDF Claude could not take would make every later message of the session fail too.
         if (pdfs.length && broke && !answer.text) current.sessionId = null;
+        if (!review && !broke) current.librarySeen = listed;
         if (usage) {
           answer.used = { ...picked, seconds: usage.seconds, toolCalls: usage.toolCalls };
           onTurn?.(usage, picked.level);
@@ -301,18 +320,34 @@ export function startServer({ port, token, version, chatsDir, log = () => {}, on
       if (s) send({ type: "status", ...s });
     };
 
-    const checkAttachment = async (id: unknown, given: unknown, data: unknown) => {
-      if (typeof id !== "string" || typeof data !== "string") return;
-      const no = (error: string) => send({ type: "file_checked", id, error });
-      if (data.length > MAX_FILE_BYTES * 1.4) return no("This file is larger than 20 MB.");
-      if (checked.size >= 2 * MAX_FILES) return no("Too many files are waiting. Send or remove some first.");
-      const name = cleanName(given), bytes = Buffer.from(data, "base64");
-      if (bytes.length > MAX_FILE_BYTES) return no("This file is larger than 20 MB.");
-      const read = await checkFile(name, bytes);
-      if ("error" in read) return no(read.error);
-      if (ws.readyState !== ws.OPEN) return;
-      checked.set(id, { name, bytes, read });
-      send({ type: "file_checked", id, kind: read.kind, pages: read.pages, notes: read.notes });
+    const addToLibrary = async ({ id, name: given, data, image }: Extract<ToBridge, { type: "library_add" }>) => {
+      if (typeof id !== "string") return;
+      const no = (error: string) => send({ type: "library_added", id, error });
+      if (!file) return no("Figmate is not ready yet. Close the plugin and open it again.");
+      const { library } = file.store, tell = tellAll;
+      const name = cleanName(given);
+      try {
+        let item: LibraryItem;
+        if (image) {
+          const [original, seen, small] = ([["original", 4096], ["seen", 1568], ["small", 320]] as const).map(([k, side]) => checkPicture(image[k]?.mime, image[k]?.data, side));
+          if (!original || !seen || !small || typeof image.thumb !== "string" || image.thumb.length >= 60_000 || !THUMB.test(image.thumb)) return no("This image is damaged, or is not a real PNG, JPEG or WebP image.");
+          item = library.add({ name, kind: "image", width: original.width, height: original.height, ...(image.transparent === true ? { transparent: true } : {}) }, original.data, { seen: seen.data, small: small.data, thumb: image.thumb });
+        } else {
+          if (typeof data !== "string") return no("This file could not be read.");
+          if (data.length > MAX_FILE_BYTES * 1.4) return no("This file is larger than 20 MB.");
+          const bytes = Buffer.from(data, "base64");
+          if (bytes.length > MAX_FILE_BYTES) return no("This file is larger than 20 MB.");
+          const read = await checkFile(name, bytes);
+          if ("error" in read) return no(read.error);
+          item = library.add({ name, kind: read.kind, ...(read.pages ? { pages: read.pages } : {}), ...(read.notes.length ? { notes: read.notes } : {}) }, bytes, read.text ? { txt: read.text } : {});
+        }
+        send({ type: "library_added", id, item });
+        tell({ type: "library", items: library.items() });
+      } catch (err) {
+        const code = (err as NodeJS.ErrnoException).code;
+        if (code) log(`Không lưu được vào kho: ${code}`);
+        no(code ? "This file could not be saved on this computer. Check the free disk space and try again." : (err as Error).message);
+      }
     };
 
     const setFile = (fileId: string) => {
@@ -322,6 +357,7 @@ export function startServer({ port, token, version, chatsDir, log = () => {}, on
       if (!windows.has(fileId)) windows.set(fileId, new Set());
       windows.get(fileId)!.add(send);
       send({ type: "conventions", text: file.store.conventions() });
+      send({ type: "library", items: file.store.library.items() });
       send({ type: "chats", items: file.store.list(), running: running.get(fileId)?.id ?? null });
       void sendStatus();
       if (update) send({ type: "update", ...update });
@@ -347,8 +383,7 @@ export function startServer({ port, token, version, chatsDir, log = () => {}, on
       }
       if (msg.type === "tool_result") return pending.get(msg.id)?.(msg.reply);
       // One after the other: each may use a lot of memory.
-      if (msg.type === "file_check") return void (reading = reading.then(() => checkAttachment(msg.id, msg.name, msg.data)));
-      if (msg.type === "file_drop") return void (reading = reading.then(() => checked.delete(msg.id)));
+      if (msg.type === "library_add") return void (reading = reading.then(() => addToLibrary(msg)));
       if (msg.type === "stop") {
         turn?.abort();
         return settleAll("Stopped by the user.");
@@ -371,6 +406,12 @@ export function startServer({ port, token, version, chatsDir, log = () => {}, on
           if (sessionId) forget?.(sessionId).catch((err) => log(`Không xoá được phiên Claude: ${err.message}`));
           return chatsChanged();
         }
+        case "library_delete":
+          store.library.remove(Array.isArray(msg.numbers) ? msg.numbers : []);
+          return tellAll({ type: "library", items: store.library.items() });
+        case "library_thumbs":
+          for (const n of Array.isArray(msg.numbers) ? msg.numbers : []) if (store.library.get(n)?.kind === "image") send({ type: "library_thumb", number: n, data: store.library.part(n, "thumb").toString() });
+          return;
         case "conventions_save":
           store.saveConventions(String(msg.text));
           return tellAll({ type: "conventions", text: store.conventions() });

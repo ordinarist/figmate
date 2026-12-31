@@ -59,3 +59,9 @@ export function png([r, g, b]: [number, number, number] = [220, 20, 30], width =
   const row = Buffer.concat([Buffer.from([0]), Buffer.alloc(width * 3, Buffer.from([r, g, b]))]);
   return Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"), pngChunk("IHDR", head), ...extra, pngChunk("IDAT", deflateSync(Buffer.concat(Array(height).fill(row)))), pngChunk("IEND", Buffer.alloc(0))]);
 }
+
+/** What the plugin sends to the library for a picture. */
+export const picture = (data: Buffer, more = {}) => {
+  const copy = { mime: "image/png", data: data.toString("base64") };
+  return { original: copy, seen: copy, small: copy, thumb: `data:image/png;base64,${copy.data}`, transparent: false, ...more };
+};

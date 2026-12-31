@@ -33,17 +33,19 @@ export interface FileContext {
   page: { id: string; name: string };
 }
 
+/** A picture on its way to the library. All data is base64, without the data: prefix. */
 export interface ImageInput {
-  mime: string;
-  /** base64, without the data: prefix */
-  data: string;
-  /** Small data: URL kept in the history */
-  thumb: string;
   /** Full quality, in a format Figma accepts, for use in the design */
-  original?: { mime: string; data: string; width: number; height: number };
+  original: { mime: string; data: string };
+  /** For Claude: to look at closely, and to tell many apart */
+  seen: { mime: string; data: string };
+  small: { mime: string; data: string };
+  /** Small data: URL for the window and the history */
+  thumb: string;
+  transparent: boolean;
 }
 
-/** A picture the user attached, by its number within the chat. */
+/** A picture kept with one chat, as Figmate did before 0.6.0. */
 export interface ChatImage {
   number: number;
   mime: string;
@@ -52,13 +54,34 @@ export interface ChatImage {
 }
 
 export type FileKind = "pdf" | "word" | "excel" | "text";
-/** A document the user attached, by its number within the chat. */
+/** A document the user attached, by its number in the library (before 0.6.0: within the chat). */
 export interface ChatFile {
   number: number;
   name: string;
   kind: FileKind;
   pages?: number;
 }
+
+/** A picture or document of this Figma file, for all its chats. Numbers are never used twice. */
+export interface LibraryItem {
+  number: number;
+  name: string;
+  kind: "image" | FileKind;
+  bytes: number;
+  at: string;
+  width?: number;
+  height?: number;
+  transparent?: boolean;
+  pages?: number;
+  /** What to know before using it, such as hidden text */
+  notes?: string[];
+}
+/** Up to this many pictures, Claude sees each one closely right away. */
+export const CLOSE_IMAGES = 5;
+export const MAX_IMAGES = 20;
+export const MAX_FILES = 10;
+/** For one file, and for all PDFs of a message: more does not fit in one request to Claude. */
+export const MAX_FILE_BYTES = 20 * 1024 * 1024;
 
 export interface Used {
   auto: boolean;
@@ -109,13 +132,16 @@ export interface Chat {
   effort: Effort;
   lastLevel: PickedLevel | null;
   messages: ChatMessage[];
+  /** Attachments from before 0.6.0, numbered within the chat */
   images?: ChatImage[];
   files?: ChatFile[];
+  /** The library as this chat's Claude was last told */
+  librarySeen?: string;
 }
 export type ChatInfo = Pick<Chat, "id" | "title" | "updatedAt">;
 
 export type ToolReply =
-  | { ok: true; value: unknown; image?: string }
+  | { ok: true; value: unknown; image?: string; /** Library pictures, each with its number and name */ pictures?: Array<{ label: string; mime: string; data: string }> }
   | { ok: false; error: string };
 
 export interface ClaudeStatus {
@@ -129,11 +155,12 @@ export interface ClaudeStatus {
 
 export type ToBridge =
   | { type: "hello"; fileId: string }
-  | { type: "chat"; chatId: string | null; text: string; nodes: NodeRef[]; tokens: TokenRef[]; images: ImageInput[]; /** Ids of files that passed file_check */ files?: string[]; context: FileContext; level: Level; effort: Effort; review?: boolean; fix?: { list: string; items: number[] } }
+  | { type: "chat"; chatId: string | null; text: string; nodes: NodeRef[]; tokens: TokenRef[]; /** Library numbers */ attach: number[]; context: FileContext; level: Level; effort: Effort; review?: boolean; fix?: { list: string; items: number[] } }
   | { type: "stop" }
-  /** Read a file before it is sent, so problems show while the user can still remove it. */
-  | { type: "file_check"; id: string; name: string; data: string }
-  | { type: "file_drop"; id: string }
+  /** One picture or one document. It is checked, and kept for all chats of the file. */
+  | { type: "library_add"; id: string; name: string; image?: ImageInput; data?: string }
+  | { type: "library_delete"; numbers: number[] }
+  | { type: "library_thumbs"; numbers: number[] }
   | { type: "tool_result"; id: number; reply: ToolReply }
   | { type: "chat_open"; chatId: string }
   | { type: "chat_delete"; chatId: string }
@@ -163,8 +190,10 @@ export type ToUi =
   | ({ type: "status" } & ClaudeStatus)
   /** The answer to status_check, once GitHub was asked too. */
   | { type: "checked"; update: "latest" | "available" | "unknown" | "off" }
-  | { type: "file_checked"; id: string; error: string }
-  | { type: "file_checked"; id: string; error?: undefined; kind: FileKind; pages: number | null; notes: string[] }
+  | { type: "library"; items: LibraryItem[] }
+  | { type: "library_added"; id: string; error: string }
+  | { type: "library_added"; id: string; error?: undefined; item: LibraryItem }
+  | { type: "library_thumb"; number: number; data: string }
   | { type: "chats"; items: ChatInfo[]; running: string | null }
   | { type: "chat_opened"; chat: Chat }
   | { type: "conventions"; text: string }

@@ -2,6 +2,14 @@
 
 Đánh số theo SemVer. Số phiên bản nằm ở `package.json`, mỗi bản phát hành có tag `vX.Y.Z`.
 
+## 0.6.0 — 2026-12-31
+
+- **Library**, kho ảnh và tài liệu của file Figma: thả vào để lưu mà chưa cần gửi tin, mọi chat trong file dùng lại được. Claude biết tên file và tự mở khi cần. Xoá chat không mất file trong kho.
+- Mỗi tin đính kèm được 20 ảnh và 10 tài liệu (trước là 5). Từ 6 ảnh trở lên, Claude xem bản nhỏ trước rồi tự mở ảnh cần xem kỹ.
+- Claude biết tên file ảnh, và biết ảnh nào có nền trong suốt.
+- Nhấn Enter khi file còn đang tải thì tin tự gửi khi tải xong.
+- Dòng "Claude is working…" thành một chấm nhỏ: xanh là đang làm ở đây, vàng là đang bận ở chat hoặc cửa sổ khác. Mức dùng gói hiện gọn thành phần trăm, đưa chuột vào để xem đủ.
+
 ## 0.5.0 — 2026-12-31
 
 - Dùng Claude Code có sẵn trên máy, không tải bản riêng nữa. Bản cũ vẫn dùng được (đã thử lùi tới 2.1.122), plugin chỉ nhắc nên cập nhật.

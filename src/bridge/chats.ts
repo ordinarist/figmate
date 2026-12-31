@@ -2,7 +2,8 @@
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Chat, ChatFile, ChatImage, ChatInfo, Effort, ImageInput, Level } from "../shared/protocol.ts";
+import { Library } from "./library.ts";
+import type { Chat, ChatInfo, Effort, Level } from "../shared/protocol.ts";
 
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 export const isUuid = (s: unknown): s is string => typeof s === "string" && UUID.test(s);
@@ -12,18 +13,21 @@ const MAX_CONVENTIONS = 2000;
 
 export class ChatStore {
   private dir: string;
+  readonly library: Library;
 
   constructor(root: string, fileId: string) {
     if (!isUuid(fileId)) throw new Error("Bad file id");
     this.dir = join(root, fileId);
     mkdirSync(this.dir, { recursive: true, mode: 0o700 });
+    this.library = new Library(join(this.dir, "library"), () => 1 + Math.max(0, ...this.all().map((c) => Math.max(c.images?.length ?? 0, c.files?.length ?? 0))));
+  }
+
+  private all(): Chat[] {
+    return readdirSync(this.dir).filter((f) => f.endsWith(".json")).map((f) => this.get(f.slice(0, -5))).filter((c): c is Chat => c !== null);
   }
 
   list(): ChatInfo[] {
-    return readdirSync(this.dir)
-      .filter((f) => f.endsWith(".json"))
-      .map((f) => this.get(f.slice(0, -5)))
-      .filter((c): c is Chat => c !== null)
+    return this.all()
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
       .map(({ id, title, updatedAt }) => ({ id, title, updatedAt }));
   }
@@ -79,31 +83,12 @@ export class ChatStore {
     return chat;
   }
 
-  /** Keeps the full picture beside the chat, and gives it the next number. */
-  addImage(chat: Chat, image: NonNullable<ImageInput["original"]>): ChatImage {
-    const entry = { number: (chat.images?.length ?? 0) + 1, mime: image.mime, width: image.width, height: image.height };
-    mkdirSync(join(this.dir, chat.id), { recursive: true, mode: 0o700 });
-    writeFileSync(this.imagePath(chat.id, entry.number), Buffer.from(image.data, "base64"), { mode: 0o600 });
-    (chat.images ??= []).push(entry);
-    return entry;
-  }
-
-  /** The picture as base64. */
+  /** A picture kept with an older chat, as base64. */
   image(chatId: string, number: number): string {
     return readFileSync(this.imagePath(chatId, number)).toString("base64");
   }
 
-  /** Keeps the document as it was attached, and beside it the text Claude may read. */
-  addFile(chat: Chat, file: Omit<ChatFile, "number">, bytes: Buffer, text: string): ChatFile {
-    const entry = { number: (chat.files?.length ?? 0) + 1, ...file };
-    mkdirSync(join(this.dir, chat.id, "files"), { recursive: true, mode: 0o700 });
-    writeFileSync(this.filePath(chat.id, entry.number), bytes, { mode: 0o600 });
-    if (text) writeFileSync(`${this.filePath(chat.id, entry.number)}.txt`, text, { mode: 0o600 });
-    (chat.files ??= []).push(entry);
-    return entry;
-  }
-
-  /** What was read from a document; null for a PDF, which Claude reads itself. */
+  /** What was read from a document of an older chat; null for a PDF, which Claude reads itself. */
   fileText(chatId: string, number: number): string | null {
     try {
       return readFileSync(`${this.filePath(chatId, number)}.txt`, "utf8");

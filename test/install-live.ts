@@ -86,8 +86,8 @@ assert.match(status.version, /^\d+\.\d+\.\d+$/);
 assert.ok(!["missing", "error"].includes(status.login), status.login);
 step(shared ? "Tìm thấy Claude Code của máy" : "Chưa có Claude Code thì báo thiếu; cài xong là nhận ra, không cần khởi động lại");
 const { docx, p } = await import("./make-files.ts");
-const read = await talk((m) => m.type === "file_checked", { type: "file_check", id: "a", name: "a.docx", data: docx(p("Xin chào")).toString("base64") }, 20, "ready");
-assert.equal(read.kind, "word", read.error);
+const read = await talk((m) => m.type === "library_added", { type: "library_add", id: "a", name: "a.docx", data: docx(p("Xin chào")).toString("base64") }, 20, "ready");
+assert.equal(read.item?.kind, "word", read.error);
 step("Cài mới trên máy không có Node: chạy, đọc được file Word");
 
 const mark = join(home, ".figmate/app/node_modules/.kept");
@@ -114,8 +114,8 @@ assert.equal(own.status, 0, own.stdout + own.stderr);
 assert.equal((await talk((m) => m.type === "ready")).version, "9.0.1");
 assert.ok(readFileSync(plistFile, "utf8").includes(`<string>${join(home, ".local/bin/node")}</string>`));
 assert.deepEqual(readdirSync(join(home, ".figmate/node")), []);
-const again = await talk((m) => m.type === "file_checked", { type: "file_check", id: "b", name: "b.docx", data: docx(p("Xin chào")).toString("base64") }, 20, "ready");
-assert.equal(again.kind, "word", again.error);
+const again = await talk((m) => m.type === "library_added", { type: "library_add", id: "b", name: "b.docx", data: docx(p("Xin chào")).toString("base64") }, 20, "ready");
+assert.equal(again.item?.kind, "word", again.error);
 step("Máy có Node: dùng luôn, xoá bản đã tải, vẫn đọc được file");
 
 assert.deepEqual(readdirSync(join(home, ".figmate")).filter((n) => n.startsWith("app")), ["app"]);

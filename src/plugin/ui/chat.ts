@@ -9,7 +9,7 @@ import { chipText, kindOf, usedLine } from "./text.ts";
 const STEP: Record<string, string> = {
   get_selection: "Look at the selection", read_node: "Read layers", find_nodes: "Find layers", list_tokens: "Read variables and styles",
   clone_frame: "Duplicate frame", run_figma_code: "Edit design", screenshot: "Check a screenshot", propose_conventions: "Suggest file rules", place_image: "Add your image",
-  measure: "Measure contrast and sizes", read_file: "Read the attached file", show_points: "List the suggestions",
+  measure: "Measure contrast and sizes", read_file: "Read a file", view_images: "Look at images", list_library: "Look in the library", show_points: "List the suggestions",
 };
 export const stepText = (name: string) => STEP[name] ?? name;
 

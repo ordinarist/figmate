@@ -68,6 +68,9 @@ function webp(b: Buffer): Picture {
   return { mime: "image/webp", width, height, data: b };
 }
 
+/** For data that was checked before. */
+export const pictureType = (b: Buffer): Picture["mime"] => (b.subarray(0, 8).equals(PNG) ? "image/png" : b.readUInt16BE(0) === 0xffd8 ? "image/jpeg" : "image/webp");
+
 /** Null when it is not really a picture of this type, or larger than maxSide. */
 export function checkPicture(mime: unknown, base64: unknown, maxSide: number): Picture | null {
   if (typeof base64 !== "string") return null;

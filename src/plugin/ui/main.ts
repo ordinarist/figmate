@@ -2,7 +2,9 @@ import type { Chat, ChatInfo, FileContext, ToBridge, ToUi, Update } from "../../
 import { chatView, stepText } from "./chat.ts";
 import { composer, type Draft } from "./composer.ts";
 import { $ } from "./dom.ts";
+import { uploader } from "./files.ts";
 import { icon } from "./icons.ts";
+import { libraryPanel } from "./library.ts";
 import { chatList } from "./list.ts";
 import { notesPanel, proposal } from "./notes.ts";
 import { picker } from "./picker.ts";
@@ -34,7 +36,7 @@ let sent: { draft: Draft; el: HTMLElement } | null = null;
 /** Levels chosen here: for the next message of each chat, and for new chats. */
 const choices = new Map<string, Prefs>();
 let lastChoice: Prefs = { level: "auto", effort: "auto" };
-let screen: "chat" | "list" | "notes" = "chat";
+let screen: "chat" | "list" | "notes" | "library" = "chat";
 /** Where Back leads from the Customize screen. */
 let from: "chat" | "list" = "chat";
 let conventions = "";
@@ -58,10 +60,12 @@ const view = chatView($("log"), {
   fix: (points, items) => {
     const chosen = items.map((i) => points.items[i]!);
     const nodes = [...new Map(chosen.flatMap((p) => (p.node ? [[p.node.id, p.node] as const] : []))).values()];
-    send({ text: `Fix ${chosen.length === 1 ? "this" : "these"}:\n${chosen.map((p) => `• ${p.title}`).join("\n")}`, nodes, tokens: [], images: [], fix: { list: points.id, items } });
+    send({ text: `Fix ${chosen.length === 1 ? "this" : "these"}:\n${chosen.map((p) => `• ${p.title}`).join("\n")}`, nodes, tokens: [], attached: [], fix: { list: points.id, items } });
   },
 });
-const box = composer({ send, stop: () => toBridge({ type: "stop" }), goto, search: (m) => toFigma({ type: "search", ...m }), conventions: () => editNotes(conventions), error: (text) => { hint?.remove(); hint = view.add({ role: "error", text, at: "" }); }, check: (id, name, data) => toBridge({ type: "file_check", id, name, data }), drop: (id) => toBridge({ type: "file_drop", id }) });
+const up = uploader({ send: toBridge, change: () => { box.uploads(); shelf.draw(); } });
+const box = composer(up, { send, stop: () => toBridge({ type: "stop" }), goto, search: (m) => toFigma({ type: "search", ...m }), conventions: () => editNotes(conventions), error: (text) => { hint?.remove(); hint = view.add({ role: "error", text, at: "" }); } });
+const shelf = libraryPanel($("library"), up, { send: toBridge, attach: (items) => { go("chat"); box.attach(items, shelf.thumb); } });
 const notes = notesPanel($("notes"), { save: (text) => toBridge({ type: "conventions_save", text }), close: () => go(from) });
 const level = picker($("levels"), (prefs) => {
   lastChoice = prefs;
@@ -106,18 +110,20 @@ const isRunning = () => !!chat && (running === chat.id || mine === chat.id);
 
 function refresh() {
   const blocked = !!problem(health);
-  $("title").textContent = screen === "list" ? "Chats" : screen === "notes" ? "Customize" : chat?.title ?? "New chat";
+  $("title").textContent = screen === "list" ? "Chats" : screen === "notes" ? "Customize" : screen === "library" ? "Library" : chat?.title ?? "New chat";
   const dot = $("dot");
   const busy = running !== null || mine !== null;
   dot.className = blocked || !health.connected ? "" : busy ? "busy" : "on";
   dot.dataset.tip = busy && health.connected ? "Claude is working" : healthLine(health);
   dot.setAttribute("aria-label", dot.dataset.tip);
   $("back").hidden = screen === "list";
-  $("back").dataset.tip = screen === "notes" && from === "chat" ? "Back to chat" : "Back to chats";
+  $("back").dataset.tip = screen === "library" || (screen === "notes" && from === "chat") ? "Back to chat" : "Back to chats";
   $("back").setAttribute("aria-label", $("back").dataset.tip!);
   $("log").hidden = screen !== "chat";
   $("list").hidden = screen !== "list";
   $("notes").hidden = screen !== "notes";
+  $("library").hidden = screen !== "library";
+  shelf.show(screen === "library");
   $("card").hidden = !(blocked || cardOpen);
   $("compose").hidden = blocked || screen !== "chat";
   if (blocked || cardOpen) drawCard(health);
@@ -127,7 +133,11 @@ function refresh() {
   const open = !busy && !updating && health.connected && !!context && !!fileId;
   box.setState(here ? "mine" : open ? "ready" : "blocked");
   view.setReady(open);
-  $("note").textContent = here ? "Claude is working…" : busy ? running === chat?.id ? "Claude is working in another window" : "Claude is working in another chat" : "";
+  const state = $("busy");
+  state.hidden = !busy;
+  state.className = here ? "here" : "";
+  state.dataset.tip = here ? "Claude is working" : running === chat?.id ? "Claude is working in another window" : "Claude is working in another chat";
+  state.setAttribute("aria-label", state.dataset.tip);
   list.update({ items, running, current: chat?.id ?? null });
 }
 
@@ -138,7 +148,7 @@ function go(to: typeof screen) {
 }
 
 function editNotes(text: string) {
-  if (screen !== "notes") from = screen;
+  if (screen !== "notes") from = screen === "list" ? "list" : "chat";
   go("notes");
   notes.open(text);
 }
@@ -156,10 +166,11 @@ function send(d: Draft): boolean {
   hint?.remove();
   mine = chat?.id ?? "new";
   toFigma({ type: "turn_start" });
-  const el = view.add({ role: "user", text: d.text, at: "", thumbs: d.images.map((i) => i.thumb), ...(d.files ? { files: d.files.map((f, i) => ({ number: i, name: f.file.name, kind: f.kind! })) } : {}), ...(d.nodes.length ? { nodes: d.nodes } : {}) });
+  const el = view.add({ role: "user", text: d.text, at: "", thumbs: d.attached.flatMap((u) => (u.image && u.thumb ? [u.thumb] : [])), files: d.attached.flatMap(({ item: i }) => (i && i.kind !== "image" ? [{ number: i.number, name: i.name, kind: i.kind }] : [])), ...(d.nodes.length ? { nodes: d.nodes } : {}) });
   sent = { draft: d, el };
   $("log").scrollTop = $("log").scrollHeight;
-  toBridge({ type: "chat", chatId: chat?.id ?? null, ...d, files: d.files?.map((f) => f.id), context, ...level.value });
+  const { attached, ...rest } = d;
+  toBridge({ type: "chat", chatId: chat?.id ?? null, ...rest, attach: attached.map((u) => u.item!.number), context, ...level.value });
   refresh();
   return true;
 }
@@ -188,8 +199,12 @@ function onBridge(m: ToUi) {
     case "checked":
       endCheck(problem(health) ? "Checked just now. Nothing has changed." : { latest: "Checked just now. You have the newest version.", available: "Checked just now. A newer version is ready to install.", unknown: "Checked just now. GitHub did not say whether there is a newer version.", off: "Checked just now. Everything works." }[m.update]);
       return;
-    case "file_checked":
-      return box.fileChecked(m);
+    case "library":
+      return shelf.update(m.items);
+    case "library_added":
+      return up.added(m);
+    case "library_thumb":
+      return shelf.gotThumb(m.number, m.data);
     case "chats": {
       const finished = running !== null && m.running === null ? running : null;
       ({ items, running } = m);
@@ -242,7 +257,12 @@ function onBridge(m: ToUi) {
       toFigma({ type: "tool_call", id: m.id, name: m.name, args: m.args });
       return;
     case "limit":
-      if (m.percent !== null) $("limit").textContent = `${Math.round(m.percent <= 1 ? m.percent * 100 : m.percent)}% of ${WINDOW[m.window] ?? "limit"} used`;
+      if (m.percent !== null) {
+        const used = Math.round(m.percent <= 1 ? m.percent * 100 : m.percent), el = $("limit");
+        el.textContent = `${used}%`;
+        el.dataset.tip = `${used}% of ${WINDOW[m.window] ?? "limit"} used`;
+        el.className = used >= 80 ? "high" : "";
+      }
       return;
     case "error":
       if (!m.chatId || m.chatId === chat?.id) view.add({ role: "error", text: m.text, at: "" });
@@ -301,7 +321,8 @@ function connect() {
   socket.onopen = () => {
     Object.assign(health, { connected: true, waited: false });
     hello();
-    box.reconnected();
+    up.reconnected();
+    shelf.reconnected();
     if (health.checking) toBridge({ type: "status_check" });
     refresh();
   };
@@ -323,9 +344,18 @@ function connect() {
 }
 const waited = () => { if (!health.connected) { health.waited = true; refresh(); } };
 
-for (const [id, name] of [["attach", "clip"], ["back", "back"], ["new", "compose"], ["mini", "collapse"]] as const) $(id).append(icon(name));
+for (const [id, name] of [["attach", "clip"], ["shelf", "library"], ["back", "back"], ["new", "compose"], ["mini", "collapse"]] as const) $(id).append(icon(name));
 tooltips();
-$("back").onclick = () => go(screen === "notes" ? from : "list");
+$("back").onclick = () => go(screen === "notes" ? from : screen === "library" ? "chat" : "list");
+$("shelf").onclick = () => go("library");
+document.addEventListener("dragover", (e) => e.preventDefault());
+document.addEventListener("drop", (e) => {
+  e.preventDefault();
+  const files = [...(e.dataTransfer?.files ?? [])];
+  if (screen === "library") shelf.take(files);
+  else if (!$("compose").hidden) box.take(files);
+});
+document.addEventListener("paste", (e) => { if (screen === "library" && e.clipboardData?.files.length) { e.preventDefault(); shelf.take([...e.clipboardData.files]); } });
 $("new").onclick = () => { show(null); go("chat"); box.focus(); };
 $("dot").onclick = () => { cardOpen = !cardOpen; health.result = null; if (cardOpen) check(); refresh(); };
 $("mini").onclick = () => {
@@ -334,7 +364,7 @@ $("mini").onclick = () => {
   $("mini").setAttribute("aria-label", ($("mini").dataset.tip = on ? "Expand" : "Shrink to a small bar"));
   toFigma({ type: "collapse", on });
 };
-document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !e.isComposing && screen === "list") go("chat"); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !e.isComposing && (screen === "list" || screen === "library")) go("chat"); });
 $("grip").onpointerdown = (e) => {
   const grip = e.currentTarget as HTMLElement;
   grip.setPointerCapture(e.pointerId);

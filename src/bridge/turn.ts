@@ -1,6 +1,6 @@
 // One user message = one Claude Code run, continued from the previous one by session id.
 import { query, type Options, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
-import type { Chat, Effort, ImageInput, PickedLevel, TurnUsage } from "../shared/protocol.ts";
+import type { Chat, Effort, PickedLevel, TurnUsage } from "../shared/protocol.ts";
 import { isUuid } from "./chats.ts";
 import { claudeEnv, claudePath } from "./claude.ts";
 import { WORK_DIR } from "./config.ts";
@@ -12,7 +12,7 @@ export const MODEL = { basic: "haiku", balanced: "sonnet", deep: "opus" } as con
 export interface TurnInput {
   chat: Pick<Chat, "sessionId">;
   prompt: string;
-  images: ImageInput[];
+  images: Array<{ mime: string; data: string; label?: string }>;
   /** PDFs of this message, as base64. */
   documents?: Array<{ name: string; data: string }>;
   level: PickedLevel;
@@ -68,7 +68,7 @@ export function explain(err: unknown): string {
 }
 
 async function* withAttachments(input: TurnInput): AsyncGenerator<SDKUserMessage> {
-  const images = input.images.map((i) => ({ type: "image" as const, source: { type: "base64" as const, media_type: i.mime as "image/png", data: i.data } }));
+  const images = input.images.flatMap((i) => [...(i.label ? [{ type: "text" as const, text: i.label }] : []), { type: "image" as const, source: { type: "base64" as const, media_type: i.mime as "image/png", data: i.data } }]);
   const documents = (input.documents ?? []).map((d) => ({ type: "document" as const, title: d.name, source: { type: "base64" as const, media_type: "application/pdf" as const, data: d.data } }));
   yield { type: "user", parent_tool_use_id: null, message: { role: "user", content: [...documents, ...images, { type: "text", text: input.prompt }] } };
 }

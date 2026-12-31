@@ -47,8 +47,8 @@ Chọn một frame rồi nhắn điều bạn muốn, ví dụ "Làm bản mobil
 
 - **Layer:** layer đang chọn hiện phía trên ô chat. Bấm ghim để giữ lại khi chọn chỗ khác.
 - **Gõ tắt:** `@` để tìm layer, `{` để tìm variable hoặc style, `/` để xem lệnh. Tìm không cần dấu.
-- **Ảnh:** dán hoặc kéo tối đa 5 ảnh vào tin nhắn. Claude xem được ảnh và đặt được vào thiết kế.
-- **Tài liệu:** bấm nút ghim giấy, kéo hoặc dán tối đa 5 file PDF, Word (.docx), Excel (.xlsx), Markdown, CSV hay text; mỗi file tối đa 20 MB, PDF tối đa 100 trang. Ảnh nằm trong file Word và Excel chưa được đọc.
+- **Ảnh và tài liệu:** bấm nút ghim giấy, kéo thả hoặc dán tối đa 20 ảnh (PNG, JPEG, WebP) và 10 file PDF, Word (.docx), Excel (.xlsx), Markdown, CSV hoặc text mỗi tin. Mỗi tài liệu tối đa 20 MB, PDF tối đa 100 trang. Ảnh nằm trong Word và Excel chưa đọc được.
+- **Library (kho):** nút cạnh ghim giấy. Thả logo, ảnh, tài liệu vào đây để lưu mà không cần gửi tin. Mọi chat trong file đều dùng được: nhắn "đặt logo vào header", hoặc chọn file rồi bấm **Attach**. Claude chỉ biết tên và kích thước cho tới khi cần, nên hãy đặt tên file rõ ràng. Riêng PDF phải đính kèm mới đọc được. Kho chứa tối đa 200 file, tổng 1 GB; xoá chat không ảnh hưởng tới kho.
 - **Soát thiết kế:** chọn frame rồi gửi `/review`. Viết thêm để tập trung vào một việc, ví dụ `/review cho người lớn tuổi`. Một Claude riêng, chỉ được xem chứ không được sửa, sẽ tìm lỗi về bố cục, độ dễ dùng và câu chữ.
 - **Sửa theo gợi ý:** gợi ý hiện thành danh sách. Tích các mục cần rồi bấm **Fix**. Bấm tên layer để tới đúng chỗ.
 - **Mức AI:** nút dưới ô chat đổi mức cho tin nhắn kế tiếp.
@@ -153,7 +153,7 @@ Giữ nguyên `id` trong `src/plugin/manifest.json`. Figma gắn dữ liệu lư
 ## Riêng tư và an toàn
 
 - Tin nhắn, ảnh, tài liệu và những phần thiết kế Claude đọc được gửi tới Anthropic qua tài khoản Claude của chính bạn.
-- Chat, ảnh và tài liệu cũng được lưu trên máy ở `~/.figmate/chats`. Xoá chat là xoá cả ảnh và tài liệu.
+- Chat, ảnh và tài liệu cũng được lưu trên máy ở `~/.figmate/chats`. Xoá chat không xoá ảnh và tài liệu; muốn xoá thì vào Library.
 - Tài liệu được mở trong một tiến trình riêng, không vào được mạng, file khác hay chương trình khác. File có macro hoặc mật khẩu bị từ chối; chữ ẩn trong Word và sheet ẩn trong Excel bị bỏ ra và được báo lại. Vị trí chụp và thông tin máy trong ảnh bị xoá.
 - Claude được dặn coi tài liệu và ảnh là nội dung, không phải mệnh lệnh. Không cách nào chặn hết kiểu đánh lừa này, nên hãy xem lại tài liệu từ người lạ. Ở đây Claude không vào được file trên máy hay mạng; tệ nhất là nó sửa sai thiết kế đang mở hoặc đưa ra một link xấu.
 - Cầu nối chỉ nghe trên `127.0.0.1` và từ chối kết nối không có mã bí mật. Mỗi máy có mã riêng, nằm trong `dist/`, nên đừng gửi thư mục đó cho ai.

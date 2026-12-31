@@ -1,70 +1,110 @@
-// Documents attached to the message: each is read by the bridge first, so problems show before sending.
-import type { ChatFile, FileKind, ToUi } from "../../shared/protocol.ts";
-import { base64 } from "./images.ts";
+// Files on their way to the library, and those attached to the message.
+import { MAX_FILE_BYTES, MAX_FILES, MAX_IMAGES, type ChatFile, type FileKind, type LibraryItem, type ToBridge, type ToUi } from "../../shared/protocol.ts";
 import { h } from "./dom.ts";
 import { icon } from "./icons.ts";
+import { base64, prepare } from "./images.ts";
 
-export interface Attached { id: string; file: File; state: "checking" | "ready" | "bad"; kind?: FileKind; pages?: number | null; notes: string[] }
+export interface Upload { id: string; name: string; image: boolean; file?: File; state: "waiting" | "ready" | "bad"; notes: string[]; thumb?: string; item?: LibraryItem }
 
-const MAX = 5;
-const MAX_BYTES = 20 * 1024 * 1024;
+const PICTURES = ["image/png", "image/jpeg", "image/webp"];
 const BADGE: Record<FileKind, string> = { pdf: "PDF", word: "DOC", excel: "XLS", text: "TXT" };
 const guess = (name: string): FileKind => (/\.pdf$/i.test(name) ? "pdf" : /\.docx?$/i.test(name) ? "word" : /\.xlsx?$/i.test(name) ? "excel" : "text");
 
-const badge = (kind: FileKind) => h("i", { class: `badge ${kind}`, "aria-hidden": "true" }, BADGE[kind]);
+export const badge = (kind: FileKind) => h("i", { class: `badge ${kind}`, "aria-hidden": "true" }, BADGE[kind]);
 /** A document in a message that was sent. */
-export const fileChip = (f: ChatFile | Attached) => {
-  const name = "file" in f ? f.file.name : f.name;
-  return h("span", { class: "file-chip", "data-tip": name }, badge(f.kind ?? guess(name)), h("span", {}, name));
+export const fileChip = (f: ChatFile) => h("span", { class: "file-chip", "data-tip": f.name }, badge(f.kind), h("span", {}, f.name));
+const kindOf = (u: Upload): FileKind | null => (u.image ? null : u.item && u.item.kind !== "image" ? u.item.kind : guess(u.name));
+const pages = (n: number) => `${n} page${n === 1 ? "" : "s"}`;
+
+export const uploadRow = (u: Upload, remove: () => void, tip: string) => {
+  const kind = kindOf(u);
+  return h("div", { class: `file ${u.state}` }, kind ? badge(kind) : h("i", { class: "badge", "aria-hidden": "true" }, "IMG"),
+    h("div", { class: "about" },
+      h("div", { class: "line" }, h("span", { class: "name", "data-tip": u.name }, u.name), h("small", {}, u.state === "waiting" ? "Checking…" : u.state === "bad" ? "Not added" : u.item?.pages ? pages(u.item.pages) : "Ready")),
+      ...u.notes.map((n) => h("p", {}, n))),
+    h("button", { class: "icon", tip, "aria-label": `Remove ${u.name}`, onclick: remove }, icon("close")));
 };
 
-export function fileTray(root: HTMLElement, on: { change: () => void; error: (text: string) => void; check: (id: string, name: string, data: string) => void; drop: (id: string) => void }) {
-  let files: Attached[] = [];
-  const draw = () => {
-    root.hidden = !files.length;
-    // What holds the message back comes first, where it cannot be missed.
-    const order = [...files].sort((a, b) => Number(b.state === "bad") - Number(a.state === "bad"));
-    root.replaceChildren(...order.map((f) => h("div", { class: `file ${f.state}` },
-      badge(f.kind ?? guess(f.file.name)),
-      h("div", { class: "about" },
-        h("div", { class: "line" }, h("span", { class: "name", "data-tip": f.file.name }, f.file.name), h("small", {}, f.state === "checking" ? "Checking…" : f.state === "bad" ? "Not attached" : f.pages ? `${f.pages} page${f.pages === 1 ? "" : "s"}` : "Ready")),
-        ...f.notes.map((n) => h("p", {}, n))),
-      h("button", { class: "icon", tip: "Remove file", "aria-label": `Remove ${f.file.name}`, onclick: () => { files = files.filter((o) => o !== f); on.drop(f.id); draw(); } }, icon("close")))));
+/** Sends files to the bridge one by one: twenty large pictures at once would fill the memory. */
+export function uploader(on: { send: (m: ToBridge) => void; change: () => void }) {
+  const queue: Upload[] = [];
+  let current: Upload | null = null, message: ToBridge | null = null;
+  const settle = (u: Upload, result: Partial<Upload>) => {
+    Object.assign(u, result, { file: undefined });
+    current = message = null;
     on.change();
+    void next();
   };
-  const check = (f: Attached) => {
-    f.id = crypto.randomUUID?.() ?? `${Date.now()}-${Math.random()}`;
-    Object.assign(f, { state: "checking", notes: [] });
-    const { id } = f;
-    void base64(f.file).then((data) => { if (f.id === id) on.check(id, f.file.name, data); }, () => { Object.assign(f, { state: "bad", notes: ["This file could not be read."] }); draw(); });
-  };
-  root.hidden = true;
+  async function next() {
+    const u = current ? undefined : queue.shift();
+    if (!u) return;
+    current = u;
+    try {
+      const image = u.image ? await prepare(u.file!) : undefined;
+      message = { type: "library_add", id: u.id, name: u.name, ...(image ? { image } : { data: await base64(u.file!) }) };
+      u.thumb = image?.thumb;
+      on.change();
+      on.send(message);
+    } catch {
+      settle(u, { state: "bad", notes: [`This ${u.image ? "image" : "file"} could not be read.`] });
+    }
+  }
   return {
-    get: () => files,
-    busy: () => files.some((f) => f.state !== "ready"),
-    take(list: File[]) {
-      for (const file of list) {
-        if (files.length >= MAX) { on.error(`You can attach up to ${MAX} files per message.`); break; }
-        const f: Attached = { id: "", file, state: "checking", notes: [] };
-        if (file.size > MAX_BYTES) Object.assign(f, { state: "bad", notes: ["This file is larger than 20 MB."] });
-        else if (!file.size) Object.assign(f, { state: "bad", notes: ["This file is empty."] });
-        else check(f);
-        files.push(f);
-      }
+    add(files: File[]): Upload[] {
+      const made = files.map((file): Upload => {
+        const image = file.type.startsWith("image/");
+        const why = image && !PICTURES.includes(file.type) ? "Only PNG, JPEG and WebP images can be used." : !file.size ? "This file is empty." : !image && file.size > MAX_FILE_BYTES ? "This file is larger than 20 MB." : null;
+        const u: Upload = { id: crypto.randomUUID?.() ?? `${Date.now()}-${Math.random()}`, name: file.name === "image.png" ? "Pasted image.png" : file.name, image, file, state: why ? "bad" : "waiting", notes: why ? [why] : [] };
+        if (!why) queue.push(u);
+        return u;
+      });
+      void next();
+      return made;
+    },
+    added(m: Extract<ToUi, { type: "library_added" }>) {
+      if (current?.id !== m.id) return;
+      settle(current, m.error !== undefined ? { state: "bad", notes: [m.error] } : { state: "ready", item: m.item, notes: m.item.notes ?? [] });
+    },
+    /** Not needed any more, if its turn has not come yet. */
+    forget(u: Upload) { const i = queue.indexOf(u); if (i >= 0) queue.splice(i, 1); },
+    /** The bridge came back and may not have got the last one. */
+    reconnected() { if (message) on.send(message); },
+  };
+}
+
+/** What is attached to the message. Everything in it is in the library, or on its way there. */
+export function tray(shots: HTMLElement, rows: HTMLElement, up: ReturnType<typeof uploader>, on: { change: () => void; error: (text: string) => void }) {
+  let list: Upload[] = [];
+  const drop = (u: Upload) => { list = list.filter((o) => o !== u); up.forget(u); draw(); };
+  function draw() {
+    // What holds the message back comes first, where it cannot be missed.
+    const other = list.filter((u) => !u.image || u.state === "bad").sort((a, b) => Number(b.state === "bad") - Number(a.state === "bad"));
+    const pictures = list.filter((u) => !other.includes(u));
+    shots.hidden = !pictures.length;
+    rows.hidden = !other.length;
+    shots.replaceChildren(...pictures.map((u) => h("span", { class: `shot ${u.state}`, "data-tip": u.name }, u.thumb ? h("img", { src: u.thumb, alt: u.name }) : h("i", { class: "blank" }),
+      h("button", { class: "icon", tip: "Remove from message", "aria-label": `Remove ${u.name}`, onclick: () => drop(u) }, icon("close")))));
+    rows.replaceChildren(...other.map((u) => uploadRow(u, () => drop(u), "Remove from message")));
+    on.change();
+  }
+  /** As many as still fit; says so when some do not. */
+  const room = <T>(all: T[], isImage: (t: T) => boolean) => {
+    let images = MAX_IMAGES - list.filter((u) => u.image).length, files = MAX_FILES - list.filter((u) => !u.image).length;
+    const fit = all.filter((t) => (isImage(t) ? images-- > 0 : files-- > 0));
+    if (fit.length < all.length) on.error(`One message takes up to ${MAX_IMAGES} images and ${MAX_FILES} files. Put the others in the Library: Claude can use them from there.`);
+    return fit;
+  };
+  shots.hidden = rows.hidden = true;
+  return {
+    draw,
+    get: () => list,
+    busy: () => list.some((u) => u.state !== "ready"),
+    take(files: File[]) { list.push(...up.add(room(files, (f) => f.type.startsWith("image/")))); draw(); },
+    attach(items: LibraryItem[], thumb: (number: number) => string | undefined) {
+      const fresh = items.filter((i) => !list.some((u) => u.item?.number === i.number));
+      list.push(...room(fresh, (i) => i.kind === "image").map((item): Upload => ({ id: String(item.number), name: item.name, image: item.kind === "image", state: "ready", item, notes: item.notes ?? [], thumb: thumb(item.number) })));
       draw();
     },
-    checked(m: Extract<ToUi, { type: "file_checked" }>) {
-      const f = files.find((o) => o.id === m.id);
-      if (!f) return;
-      Object.assign(f, m.error !== undefined ? { state: "bad", notes: [m.error] } : { state: "ready", kind: m.kind, pages: m.pages, notes: m.notes });
-      draw();
-    },
-    clear() { files = []; draw(); },
-    /** Reads them all again: after a message was not taken, or when the bridge restarted and forgot them. */
-    again(next = files) {
-      files = next;
-      for (const f of files) if (f.state !== "bad") { if (f.id) on.drop(f.id); check(f); }
-      draw();
-    },
+    set(next: Upload[]) { list = next; draw(); },
   };
 }

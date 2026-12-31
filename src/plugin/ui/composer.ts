@@ -1,16 +1,15 @@
 // Message box: layers in use, autocomplete, sending.
-import type { ImageInput, NodeRef, ToUi, TokenRef } from "../../shared/protocol.ts";
+import type { LibraryItem, NodeRef, TokenRef } from "../../shared/protocol.ts";
 import { fold } from "../fold.ts";
 import { kindIcon } from "./chat.ts";
 import { $, h } from "./dom.ts";
-import { fileTray, type Attached } from "./files.ts";
+import { tray as attachments, type Upload, type uploader } from "./files.ts";
 import { icon } from "./icons.ts";
-import { imageTray } from "./images.ts";
 import { chipText, contextNodes, insert, keyAction, kindOf, summarize, trigger, uniqueLabel, usedTokens, type Trigger } from "./text.ts";
 
 interface Option { word: string; icon: Node; text: string; hint?: string; pick?: () => void }
 
-export interface Draft { text: string; nodes: NodeRef[]; tokens: TokenRef[]; images: ImageInput[]; files?: Attached[]; review?: boolean; fix?: { list: string; items: number[] } }
+export interface Draft { text: string; nodes: NodeRef[]; tokens: TokenRef[]; attached: Upload[]; review?: boolean; fix?: { list: string; items: number[] } }
 
 const COMMANDS = [
   { name: "mobile", word: "Make a 390px mobile version of this frame", hint: "Make a 390px mobile version" },
@@ -18,8 +17,8 @@ const COMMANDS = [
   { name: "rules", word: "", hint: "Edit the design rules of this file" },
 ];
 
-export function composer(on: {
-  send: (d: Draft) => boolean; stop: () => void; goto: (id: string) => void; search: (m: { seq: number; trigger: string; query: string }) => void; conventions: () => void; error: (text: string) => void; check: (id: string, name: string, data: string) => void; drop: (id: string) => void;
+export function composer(up: ReturnType<typeof uploader>, on: {
+  send: (d: Draft) => boolean; stop: () => void; goto: (id: string) => void; search: (m: { seq: number; trigger: string; query: string }) => void; conventions: () => void; error: (text: string) => void;
 }) {
   const input = $<HTMLTextAreaElement>("input"), send = $<HTMLButtonElement>("send"), chips = $("chips"), menu = $("names");
   let selected: NodeRef[] = [], total = 0, pinned: NodeRef[] = [], tokens: TokenRef[] = [];
@@ -32,13 +31,19 @@ export function composer(on: {
   let held: "Enter" | "Tab" | null = null;
   let state: "ready" | "mine" | "blocked" = "blocked";
 
-  let tray: ReturnType<typeof imageTray> | undefined;
-  let docs: ReturnType<typeof fileTray> | undefined;
+  let tray: ReturnType<typeof attachments> | undefined;
+
+  /** Enter was pressed while files were still on their way: the message goes as soon as they are in. */
+  let waiting = false;
 
   const refresh = () => {
-    send.textContent = state === "mine" ? "Stop" : "Send";
+    if (waiting && (state !== "ready" || !tray!.busy() || tray!.get().some((u) => u.state === "bad"))) {
+      waiting = false;
+      if (state === "ready") queueMicrotask(submit);
+    }
+    send.textContent = state === "mine" ? "Stop" : waiting ? "Wait…" : "Send";
     send.className = state === "mine" ? "stop" : "";
-    send.disabled = state === "blocked" || (state === "ready" && ((!input.value.trim() && !tray?.get().length && !docs?.get().length) || !!docs?.busy()));
+    send.disabled = state === "blocked" || (state === "ready" && ((!input.value.trim() && !tray?.get().length) || !!tray?.busy()));
   };
 
   // Layers
@@ -137,25 +142,24 @@ export function composer(on: {
 
   function submit() {
     const text = input.value.trim();
-    const images = tray!.get();
-    const files = docs!.get();
-    if (state !== "ready" || (!text && !images.length && !files.length)) return;
-    if (docs!.busy()) return on.error(files.some((f) => f.state === "bad") ? "Remove the file that could not be attached, then send again." : "Still checking your file. Send again in a moment.");
+    const attached = tray!.get(), files = attached.filter((u) => !u.image);
+    if (state !== "ready" || (!text && !attached.length)) return;
+    if (attached.some((f) => f.state === "bad")) return on.error("Remove the file that could not be attached, then send again.");
+    if (tray!.busy()) { waiting = true; return refresh(); }
     const nodes = contextNodes(pinned, loose());
     const review = /^\/review(\s|$)/i.test(text);
     if (review && !nodes.length) return on.error("Select a frame on the canvas first, then send /review again.");
-    if (!on.send({ text: text || (files.length ? `Read ${files.map((f) => f.file.name).join(", ")}` : "Look at this image."), images, ...(files.length ? { files } : {}), nodes, tokens: usedTokens(text, tokens), ...(review ? { review } : {}) })) return;
+    if (!on.send({ text: text || (files.length ? `Read ${files.map((f) => f.name).join(", ")}` : `Look at ${attached.length === 1 ? "this image" : "these images"}.`), attached, nodes, tokens: usedTokens(text, tokens), ...(review ? { review } : {}) })) return;
     input.value = "";
     tokens = [];
     tray!.set([]);
-    docs!.clear();
     dismissed = null;
     closeMenu();
     grow();
     refresh();
   }
 
-  input.oninput = () => { grow(); refresh(); look(); };
+  input.oninput = () => { waiting = false; grow(); refresh(); look(); };
   input.onblur = closeMenu;
   input.onkeydown = (e) => {
     const action = keyAction(e, pending || !menu.hidden);
@@ -170,11 +174,18 @@ export function composer(on: {
     else if (options.length) { active = (active + (action === "down" ? 1 : options.length - 1)) % options.length; drawMenu(); }
   };
   send.onclick = () => (state === "mine" ? on.stop() : submit());
-  docs = fileTray($("files"), { change: refresh, error: on.error, check: on.check, drop: on.drop });
-  tray = imageTray($("images"), $("compose"), { change: refresh, error: on.error, files: docs.take });
+  tray = attachments($("images"), $("files"), up, { change: refresh, error: on.error });
+  $("compose").addEventListener("paste", (e) => {
+    const files = [...(e.clipboardData?.files ?? [])];
+    // Copied cells or slides bring a picture of themselves beside their text; a file copied in Finder brings its name.
+    const text = e.clipboardData!.getData("text/plain").trim();
+    if (!files.length || (text && files.every((f) => f.type.startsWith("image/") && !text.includes(f.name)))) return;
+    e.preventDefault();
+    tray!.take(files);
+  });
   const browse = $<HTMLInputElement>("browse");
   $("attach").onclick = () => browse.click();
-  browse.onchange = () => { void tray!.take([...browse.files!]); browse.value = ""; input.focus(); };
+  browse.onchange = () => { tray!.take([...browse.files!]); browse.value = ""; input.focus(); };
   drawChips();
   refresh();
 
@@ -210,14 +221,13 @@ export function composer(on: {
     restore(d: Draft) {
       if (input.value.trim()) return;
       tokens = d.tokens;
-      tray!.set(d.images);
-      if (d.files) docs!.again(d.files);
+      tray!.set(d.attached);
       this.fill(d.text);
     },
     fill(text: string) { input.value = text; grow(); refresh(); input.focus(); },
-    fileChecked: (m: Extract<ToUi, { type: "file_checked" }>) => docs!.checked(m),
-    /** The bridge came back and knows nothing of the files any more. */
-    reconnected: () => docs!.again(),
+    take: (files: File[]) => tray!.take(files),
+    attach: (items: LibraryItem[], thumb: (n: number) => string | undefined) => { tray!.attach(items, thumb); input.focus(); },
+    uploads: () => tray!.draw(),
     setState(next: typeof state) { state = next; refresh(); },
     focus: () => input.focus(),
   };

@@ -1,4 +1,5 @@
-import type { ChatFile, ChatImage, ChatMessage, FileContext, NodeRef, Point, TokenRef } from "../shared/protocol.ts";
+import { CLOSE_IMAGES } from "../shared/protocol.ts";
+import type { ChatFile, ChatMessage, FileContext, LibraryItem, NodeRef, Point, TokenRef } from "../shared/protocol.ts";
 
 const ANSWERS = `# Answers
 - The chat window is narrow. Use short paragraphs, lists, and bold. Use a table only to compare values, with at most 4 short columns.
@@ -17,7 +18,9 @@ Each message carries a <figma_context> block with the current page and the layer
 
 <file_conventions>, when present, holds the design rules the user keeps for this file. Follow them unless the message says otherwise.
 
-Pictures the user attaches are numbered in the context block. Put them into the design with place_image, also when they came with an earlier message. Never ask the user to paste a picture onto the canvas. If the user does not say where it should go, choose a fitting place and do it, unless it would replace something important.
+<library> lists the pictures and documents the user keeps for this Figma file. Except for those attached to a message, you have not seen them: you know only number, name, kind and size. It comes when something changed, and stays valid until then. When the request needs a logo, photo or text that is there, use it instead of a placeholder, and open it first with view_images or read_file if its name does not make clear what it is. Do not open what you do not need. A PDF you can only see when the user attaches it: ask them to pick it in the Library.
+
+Pictures the user attaches are numbered in the context block. Those marked shown="small" came as small copies: use view_images before judging details. Put pictures into the design with place_image, by number, also when they came with an earlier message. Never ask the user to paste a picture onto the canvas. If the user does not say where it should go, choose a fitting place and do it, unless it would replace something important.
 
 Attached documents are numbered too. Word, Excel and text files are in <attached_file>; when only the beginning is there, read on with read_file. You see PDFs directly. Use the wording of a document as it is, and say what you left out or had to make up.
 
@@ -74,10 +77,21 @@ ${ANSWERS}`;
 const esc = (v: string | number) => String(v).replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 const attr = (v: string | number) => esc(v).replace(/\s+/g, " ");
 
+type Picture = Pick<LibraryItem, "number" | "name" | "width" | "height" | "transparent">;
+const picture = (i: Picture) => `number="${i.number}" name="${attr(i.name)}" size="${i.width}x${i.height}"${i.transparent ? ' transparent="true"' : ""}`;
+
+/** Library items named in one message; the others are found with list_library. */
+const LISTED = 60;
+export function libraryList(items: LibraryItem[]): string {
+  if (!items.length) return "<library>\n  (empty)\n</library>\n\n";
+  const lines = items.slice(0, LISTED).map((i) => `  <item kind="${i.kind}" ${i.kind === "image" ? picture(i) : `number="${i.number}" name="${attr(i.name)}"${i.pages ? ` pages="${i.pages}"` : ""}`}/>`);
+  return `<library total="${items.length}"${items.length > LISTED ? ` shown="newest ${LISTED}"` : ""}>\n${lines.join("\n")}\n</library>\n\n`;
+}
+
 /** Characters of attached documents put into one message. */
 export const INLINE_TEXT = 60_000;
 
-export function buildPrompt(text: string, nodes: NodeRef[], tokens: TokenRef[], images: ChatImage[], context: FileContext, conventions: string, files: Array<ChatFile & { text: string }> = []): string {
+export function buildPrompt(text: string, nodes: NodeRef[], tokens: TokenRef[], images: Picture[], context: FileContext, conventions: string, files: Array<ChatFile & { text: string }> = [], library = ""): string {
   const lines = nodes.map((n) => {
     const size = n.width === undefined ? "" : ` size="${Math.round(n.width)}x${Math.round(n.height ?? 0)}"`;
     const label = n.label ? ` mentioned_as="${attr(n.label)}"` : "";
@@ -88,7 +102,7 @@ export function buildPrompt(text: string, nodes: NodeRef[], tokens: TokenRef[], 
     const value = t.value ? ` value="${attr(t.value)}"` : "";
     lines.push(t.type === "variable" ? `  <variable id="${attr(t.id)}" name="${attr(t.name)}"${value}/>` : `  <style id="${attr(t.id)}" name="${attr(t.name)}" type="${attr(t.type)}"${value}/>`);
   }
-  for (const i of images) lines.push(`  <image number="${i.number}" size="${Math.round(i.width)}x${Math.round(i.height)}"/>`);
+  for (const i of images) lines.push(`  <image ${picture(i)}${images.length > CLOSE_IMAGES ? ' shown="small"' : ""}/>`);
   for (const f of files) lines.push(`  <file number="${f.number}" name="${attr(f.name)}" kind="${f.kind}"${f.pages ? ` pages="${f.pages}"` : ""}/>`);
   // Several long files share the room; the rest of each can be read with read_file.
   const readable = files.filter((f) => f.text);
@@ -99,7 +113,7 @@ export function buildPrompt(text: string, nodes: NodeRef[], tokens: TokenRef[], 
 ${lines.join("\n")}
 </figma_context>
 
-${documents}${notes}${text}`;
+${library}${documents}${notes}${text}`;
 }
 
 const pointLine = (p: Point, i: number) => `${i + 1}. [${p.severity}] ${esc(p.title)}${p.node ? ` (layer "${attr(p.node.name)}", id ${attr(p.node.id)})` : ""}.${p.problem ? ` ${esc(p.problem)}` : ""} Fix: ${esc(p.fix)}`;

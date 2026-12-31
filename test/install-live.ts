@@ -83,7 +83,7 @@ mkdirSync(join(home, ".local/bin"), { recursive: true });
 symlinkSync(realpathSync(join(homedir(), ".local/bin/claude")), join(home, ".local/bin/claude"));
 const status = await talk((m) => m.type === "status");
 assert.match(status.version, /^\d+\.\d+\.\d+$/);
-assert.ok(!["missing", "old", "error"].includes(status.login), status.login);
+assert.ok(!["missing", "error"].includes(status.login), status.login);
 step(shared ? "Tìm thấy Claude Code của máy" : "Chưa có Claude Code thì báo thiếu; cài xong là nhận ra, không cần khởi động lại");
 const { docx, p } = await import("./make-files.ts");
 const read = await talk((m) => m.type === "file_checked", { type: "file_check", id: "a", name: "a.docx", data: docx(p("Xin chào")).toString("base64") }, 20, "ready");

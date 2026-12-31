@@ -16,7 +16,7 @@ const out = process.argv[2] ?? mkdtempSync(join(tmpdir(), "fcr-ui-"));
 mkdirSync(out, { recursive: true });
 const token = "d".repeat(64);
 
-let login = "ok";
+let login = "ok", older = false;
 let release = () => {};
 const fixes: string[] = [];
 let newest: string | null = null;
@@ -24,7 +24,7 @@ let failInstall = (_: Error) => {};
 const placed: any[] = [];
 const wss = startServer({
   port: 0, token, version, chatsDir: mkdtempSync(join(tmpdir(), "fcr-")),
-  checkClaude: async () => ({ login, plan: "max", version: "2.1.358" }) as any,
+  checkClaude: async () => ({ login, plan: "max", version: older ? "2.1.122" : "2.1.358", older }) as any,
   updates: { check: async () => ({ version: newest, failed: false }), install: () => new Promise((_, no) => { failInstall = no; }) },
   pick: async () => "deep",
   run: async (i, call, emit) => {
@@ -222,6 +222,11 @@ login = "missing";
 await again();
 await wait(`$("#card").textContent.includes("not installed") && $("#compose").hidden`);
 await shot("14b-chua-co-claude-code");
+login = "ok"; older = true;
+await again();
+await wait(`$("#card").textContent.includes("2.1.122") && $("#card").textContent.includes("claude update") && !$("#compose").hidden`);
+await shot("14c-claude-code-cu");
+older = false;
 login = "ok";
 await again();
 await wait(`!$("#compose").hidden`);

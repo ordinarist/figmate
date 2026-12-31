@@ -4,8 +4,8 @@
 
 ## 0.5.0 — 2026-12-31
 
-- Dùng Claude Code có sẵn trên máy, không tải bản riêng nữa. Cần Claude Code từ bản 2.1.358.
-- Máy chưa có Claude Code, hoặc bản quá cũ, thì plugin báo, khoá phần chat và hiện lệnh cần chạy.
+- Dùng Claude Code có sẵn trên máy, không tải bản riêng nữa. Bản cũ vẫn dùng được (đã thử lùi tới 2.1.122), plugin chỉ nhắc nên cập nhật.
+- Máy chưa có Claude Code thì plugin báo, khoá phần chat và hiện lệnh cần chạy.
 - Dùng Node.js có sẵn trên máy (từ bản 22.18). Chưa có thì bộ cài hỏi trước khi tải một bản riêng cho Figmate.
 - Bấm chấm trạng thái sẽ thấy phiên bản Claude Code đang dùng.
 

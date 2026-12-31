@@ -6,8 +6,8 @@ import { isAbsolute, join } from "node:path";
 import type { ClaudeStatus } from "../shared/protocol.ts";
 import { newer } from "./update.ts";
 
-/** The oldest Claude Code that Figmate was tried with. It updates itself, so newer ones are accepted. */
-export const MIN_CLAUDE = "2.1.358";
+/** The Claude Code this Figmate was made with. Others work too (tried back to 2.1.122), but older ones pick older models. */
+export const MADE_WITH = "2.1.358";
 
 /** Only the Claude login on this computer is used, never an API key or another provider. */
 export function claudeEnv(env: NodeJS.ProcessEnv): Record<string, string> {
@@ -61,6 +61,5 @@ export async function checkClaude(file = findClaude()): Promise<ClaudeStatus> {
   const [said, status] = await Promise.all([ask("--version"), ask("auth", "status")]);
   const version = /^(\d+\.\d+\.\d+)\b/.exec(said)?.[1];
   if (!version) return { login: "error" };
-  if (newer(`v${MIN_CLAUDE}`, version)) return { login: "old", version };
-  return { ...parseStatus(status), version };
+  return { ...parseStatus(status), version, ...(newer(`v${MADE_WITH}`, version) ? { older: true } : {}) };
 }

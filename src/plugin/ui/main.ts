@@ -183,7 +183,7 @@ function onBridge(m: ToUi) {
       update = { version: m.version, state: m.state };
       break;
     case "status":
-      health.status = { login: m.login, plan: m.plan, version: m.version };
+      health.status = { login: m.login, plan: m.plan, version: m.version, older: m.older };
       break;
     case "checked":
       endCheck(problem(health) ? "Checked just now. Nothing has changed." : { latest: "Checked just now. You have the newest version.", available: "Checked just now. A newer version is ready to install.", unknown: "Checked just now. GitHub did not say whether there is a newer version.", off: "Checked just now. Everything works." }[m.update]);

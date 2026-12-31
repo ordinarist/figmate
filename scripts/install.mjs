@@ -171,16 +171,13 @@ async function login(force) {
   for (const k of Object.keys(process.env)) if (!(k in cleanEnv())) delete process.env[k];
   const { checkClaude, claudePath } = await import(pathToFileURL(join(APP, "src/bridge/claude.ts")).href);
   const now = (await checkClaude()).login;
-  if (now === "missing" || now === "old" || (!force && now === "ok")) return now;
+  if (now === "missing" || (!force && now === "ok")) return now;
   say("Mở trình duyệt để đăng nhập tài khoản Claude…");
   spawnSync(claudePath(), ["auth", "login"], { stdio: "inherit" });
   return (await checkClaude()).login;
 }
 
-const GET_CLAUDE = {
-  missing: "Máy chưa có Claude Code, Figmate cần nó để chạy. Cài bằng lệnh:\n  curl -fsSL https://claude.ai/install.sh | bash",
-  old: "Claude Code trên máy đã cũ. Cập nhật bằng lệnh:\n  claude update",
-};
+const NO_CLAUDE = "Máy chưa có Claude Code, Figmate cần nó để chạy. Cài bằng lệnh:\n  curl -fsSL https://claude.ai/install.sh | bash";
 
 async function main(args) {
   const source = realpathSync(join(dirname(fileURLToPath(import.meta.url)), ".."));
@@ -202,7 +199,7 @@ async function main(args) {
   }
   if (args.includes("--login") && existsSync(APP)) {
     const now = await login(true);
-    if (GET_CLAUDE[now]) throw new Error(`${GET_CLAUDE[now]}\nXong thì chạy lại lệnh này.`);
+    if (now === "missing") throw new Error(`${NO_CLAUDE}\nXong thì chạy lại lệnh này.`);
     if (now !== "ok") throw new Error("Chưa đăng nhập được. Chạy lại lệnh này để thử lần nữa.");
     return say("Đã đăng nhập. Quay lại Figma và bấm “Check again”.");
   }
@@ -234,7 +231,7 @@ async function main(args) {
       ? "\nCòn một cầu nối bản khác đang chạy trong Terminal. Tắt cửa sổ đó (Ctrl+C), bản vừa cài sẽ tự chạy sau ít giây."
       : `\nCầu nối chưa chạy được. Xem lỗi trong ${join(HOME, "bridge.log")}.`);
   }
-  if (GET_CLAUDE[claude]) say(`\n${GET_CLAUDE[claude]}\nSau đó đăng nhập: bash ~/.figmate/app/install.sh --login`);
+  if (claude === "missing") say(`\n${NO_CLAUDE}\nSau đó đăng nhập: bash ~/.figmate/app/install.sh --login`);
   else if (claude !== "ok") say("\nClaude chưa đăng nhập. Chạy: bash ~/.figmate/app/install.sh --login");
   const copied = spawnSync("pbcopy", { input: manifest }).status === 0;
   say(`\nĐã cài bản ${version}. Từ giờ không cần mở Terminal nữa.

@@ -11,10 +11,10 @@ Chat với Claude ngay trong Figma: dựng bản mobile, sửa layout, hỏi v�
 - Máy Mac. Mới chỉ thử trên máy chip Apple.
 - [Figma Desktop](https://www.figma.com/downloads/)
 - Gói Claude có kèm Claude Code
-- [Claude Code](https://code.claude.com/docs/en/setup) từ bản 2.1.358: `curl -fsSL https://claude.ai/install.sh | bash`
+- [Claude Code](https://code.claude.com/docs/en/setup): `curl -fsSL https://claude.ai/install.sh | bash`
 - [Node.js](https://nodejs.org) từ bản 22.18. Nếu máy chưa có, bộ cài sẽ hỏi trước khi tải một bản riêng cho Figmate.
 
-Figmate dùng Claude Code có sẵn trên máy và đăng nhập của nó, nhưng không dùng skill, hook, plugin hay file `CLAUDE.md` của bạn. Máy chưa có Claude Code thì plugin sẽ báo và khoá phần chat.
+Figmate dùng Claude Code có sẵn trên máy và đăng nhập của nó, nhưng không dùng skill, hook, plugin hay file `CLAUDE.md` của bạn. Máy chưa có Claude Code thì plugin sẽ báo và khoá phần chat. Bản cũ vẫn dùng được (đã thử lùi tới 2.1.122), nhưng có thể dùng model Claude cũ hơn; chạy `claude update` để lên bản mới nhất.
 
 ## Cài đặt
 
@@ -67,7 +67,7 @@ Chấm tròn ở đầu cửa sổ: xanh lá là sẵn sàng, xanh dương là �
 | Trục trặc | Thử |
 |---|---|
 | "Can't reach Claude on this computer" | Chạy lại `bash ~/.figmate/app/install.sh`. |
-| "Claude Code is not installed" hoặc "is too old" | Chạy lệnh hiện trong plugin rồi bấm **Check again**. |
+| "Claude Code is not installed" | Chạy lệnh hiện trong plugin rồi bấm **Check again**. |
 | Figmate ngừng chạy sau khi gỡ hoặc đổi Node.js | Chạy lại `bash ~/.figmate/app/install.sh`. |
 | Vẫn chưa nối được | Xem `~/.figmate/bridge.log`. |
 | "The update did not work" | Bấm **Try again**, hoặc chạy lại dòng lệnh cài ở trên. Chi tiết nằm trong `~/.figmate/update.log`. |

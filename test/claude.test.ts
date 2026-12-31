@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { checkClaude, claudePlaces, findClaude, MIN_CLAUDE, parseStatus } from "../src/bridge/claude.ts";
+import { checkClaude, claudePlaces, findClaude, MADE_WITH, parseStatus } from "../src/bridge/claude.ts";
 import { explain } from "../src/bridge/turn.ts";
 import { healthLine, problem } from "../src/plugin/ui/status.ts";
 
@@ -37,22 +37,20 @@ test("the Claude Code of this computer is found, the usual places first", () => 
   assert.equal(findClaude([mine[0]!, fake("x")])?.endsWith("claude"), true);
 });
 
-test("a missing or old Claude Code is told apart from a signed-out one", async () => {
+test("a missing Claude Code is told apart from a signed-out one, and an older one still works", async () => {
   assert.deepEqual(await checkClaude(null), { login: "missing" });
-  assert.deepEqual(await checkClaude(fake("2.1.9 (Claude Code)")), { login: "old", version: "2.1.9" });
-  assert.deepEqual(await checkClaude(fake(`${MIN_CLAUDE} (Claude Code)`)), { login: "ok", plan: "max", version: MIN_CLAUDE });
+  assert.deepEqual(await checkClaude(fake("2.1.9 (Claude Code)")), { login: "ok", plan: "max", version: "2.1.9", older: true });
+  assert.deepEqual(await checkClaude(fake(`${MADE_WITH} (Claude Code)`)), { login: "ok", plan: "max", version: MADE_WITH });
   assert.deepEqual(await checkClaude(fake("99.0.0 (Claude Code)", '{"loggedIn":false}')), { login: "none", version: "99.0.0" });
   assert.deepEqual(await checkClaude(fake("oops")), { login: "error" });
 });
 
-test("the plugin stops and says what to do when Claude Code is missing or old", () => {
+test("the plugin stops and says what to do when Claude Code is missing, not when it is older", () => {
   const at = (status: object) => ({ connected: true, waited: true, bridge: "1", plugin: "1", status }) as any;
   const missing = problem(at({ login: "missing" }))!;
   assert.match(missing.title, /not installed/);
   assert.match(missing.command!, /https:\/\/claude\.ai\/install\.sh/);
-  const old = problem(at({ login: "old", version: "2.1.9" }))!;
-  assert.match(old.title, /2\.1\.9.*too old/);
-  assert.equal(old.command, "claude update");
+  assert.equal(problem(at({ login: "ok", version: "2.1.9", older: true })), null);
   assert.equal(healthLine(at({ login: "ok", plan: "max", version: "2.1.400" })), "Connected · Max plan");
   assert.match(explain(new Error("CLAUDE_MISSING")), /not installed/);
 });

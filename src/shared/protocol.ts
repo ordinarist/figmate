@@ -119,10 +119,12 @@ export type ToolReply =
   | { ok: false; error: string };
 
 export interface ClaudeStatus {
-  login: "ok" | "none" | "api_key" | "error" | "missing" | "old";
+  login: "ok" | "none" | "api_key" | "error" | "missing";
   plan?: string;
   /** Of the Claude Code on this computer */
   version?: string;
+  /** It works, but may use older models */
+  older?: boolean;
 }
 
 export type ToBridge =

@@ -5,7 +5,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { nodeOk, plist, sameLibraries } from "../scripts/install.mjs";
+import { findNpm, nodeOk, plist, sameLibraries, servicePath, withoutClaude } from "../scripts/install.mjs";
 import { changelogSection } from "../scripts/release.mjs";
 
 const root = join(import.meta.dirname, "..");
@@ -17,11 +17,12 @@ test("Node 22.18 or newer is required", () => {
 
 test("the autostart file is valid, even with odd characters in a path", () => {
   const file = join(temp(), "a.plist");
-  writeFileSync(file, plist({ node: "/a & b/<node>", app: "/app", log: "/log" }));
+  writeFileSync(file, plist({ node: "/a & b/<node>", app: "/app", log: "/log", path: "/x & y:/bin" }));
   execFileSync("plutil", ["-lint", file]);
   const p = JSON.parse(execFileSync("plutil", ["-convert", "json", "-o", "-", file], { encoding: "utf8" }));
   assert.equal(p.Label, "local.figmate");
   assert.deepEqual(p.ProgramArguments, ["/a & b/<node>", "/app/src/bridge/main.ts"]);
+  assert.equal(p.EnvironmentVariables.PATH, "/x & y:/bin");
   assert.deepEqual([p.RunAtLoad, p.KeepAlive, p.ThrottleInterval], [true, { SuccessfulExit: false }, 10]);
 });
 
@@ -55,9 +56,9 @@ test("an update keeps the libraries only if they are complete, the same, and mad
   const dir = (lock: object, installed = true, arch: string = process.arch) => {
     const d = temp();
     writeFileSync(join(d, "package-lock.json"), JSON.stringify(lock));
-    const sdk = join(d, "node_modules/@anthropic-ai", `claude-agent-sdk-${process.platform}-${arch}`);
-    mkdirSync(sdk, { recursive: true });
-    writeFileSync(join(sdk, "package.json"), "{}");
+    const native = join(d, "node_modules/@esbuild", `${process.platform}-${arch}`);
+    mkdirSync(native, { recursive: true });
+    writeFileSync(join(native, "package.json"), "{}");
     if (installed) writeFileSync(join(d, "node_modules/.package-lock.json"), "{}");
     return d;
   };
@@ -68,6 +69,23 @@ test("an update keeps the libraries only if they are complete, the same, and mad
   assert.equal(sameLibraries(dir(lock("1.0.0"), false), next), false, "installing them was cut short");
   assert.equal(sameLibraries(dir(lock("1.0.0"), true, "other"), next), false, "moved from another kind of Mac");
   assert.equal(sameLibraries(temp(), next), false);
+});
+
+test("the Claude that comes with the SDK is not downloaded, everything else is", () => {
+  const lock = JSON.parse(readFileSync(join(root, "package-lock.json"), "utf8"));
+  const before = Object.keys(lock.packages);
+  const after = withoutClaude(structuredClone(lock));
+  const gone = before.filter((k) => !(k in after.packages));
+  assert.ok(gone.length > 0);
+  for (const k of gone) assert.match(k, /^node_modules\/@anthropic-ai\/claude-agent-sdk-(darwin|linux|win32)-/);
+  assert.doesNotMatch(JSON.stringify(after), /claude-agent-sdk-(darwin|linux|win32)/);
+  assert.ok(after.packages[`node_modules/@esbuild/${process.platform}-${process.arch}`]);
+});
+
+test("the bridge looks for programs where the Terminal does, then in its own Node", () => {
+  const own = `${process.env.HOME}/.figmate/node/v2/bin`;
+  assert.equal(servicePath(`/a:${process.env.HOME}/.figmate/node/v1/bin:/b`, `${own}/node`), `/a:/b:${own}`);
+  assert.equal(servicePath(undefined, `${own}/node`), `/usr/bin:/bin:/usr/sbin:/sbin:${own}`);
 });
 
 test("the package comes from the tag and leaves private folders out", () => {
@@ -104,7 +122,7 @@ test("the build runs through a symlinked path too", () => {
 /** The installer with GitHub and nodejs.org replaced by a folder. */
 function offline(files: string, sum = "0".repeat(64)) {
   const text = readFileSync(join(root, "install.sh"), "utf8");
-  const changed = text.replaceAll("https://github.com/ordinarist/figmate", `file://${files}`).replaceAll("https://nodejs.org/dist", `file://${files}`).replace("=https", "=file").replace(/\b[0-9a-f]{64}\b/g, sum);
+  const changed = text.replaceAll("https://github.com/ordinarist/figmate", `file://${files}`).replaceAll("https://nodejs.org/dist", `file://${files}`).replace("=https", "=file").replace(/^PLACES=.*$/m, "PLACES=").replace(/\b[0-9a-f]{64}\b/g, sum);
   assert.equal(changed.match(/https:\/\/(github|nodejs)\.[a-z]+\/(ordinarist|dist)/), null);
   return changed;
 }
@@ -159,10 +177,16 @@ test("Node comes along by itself, and only if it is the expected file", () => {
   execFileSync("tar", ["-czf", tar, "-C", join(files, "x"), name]);
   mkdirSync(join(source, "scripts"));
   writeFileSync(join(source, "scripts/install.mjs"), "");
-  const go = (sum: string) => {
+  const go = (sum: string, answer = "y\n") => {
     writeFileSync(join(source, "install.sh"), offline(files, sum));
-    return spawnSync("/bin/bash", [join(source, "install.sh")], { env: { HOME: home, PATH: "/usr/bin:/bin" }, encoding: "utf8" });
+    return spawnSync("/bin/bash", [join(source, "install.sh")], { input: answer, env: { HOME: home, PATH: "/usr/bin:/bin" }, encoding: "utf8" });
   };
+  for (const no of ["", "n\n"]) {
+    const asked = go("0".repeat(64), no);
+    assert.notEqual(asked.status, 0);
+    assert.match(asked.stdout, /\[y\/N\]/);
+    assert.equal(existsSync(join(home, ".figmate")), false, "nothing is downloaded without a yes");
+  }
   const wrong = go("0".repeat(64));
   assert.notEqual(wrong.status, 0);
   assert.doesNotMatch(wrong.stdout, /ran/);
@@ -170,6 +194,28 @@ test("Node comes along by itself, and only if it is the expected file", () => {
   const right = go(createHash("sha256").update(readFileSync(tar)).digest("hex"));
   assert.match(right.stdout, /ran .*install\.mjs/, right.stderr);
   assert.deepEqual(readdirSync(join(home, ".figmate/node")), [version]);
+});
+
+test("the Node of this Mac is used without asking, by the path that survives an upgrade", () => {
+  const home = temp(), source = temp();
+  mkdirSync(join(source, "scripts"));
+  writeFileSync(join(source, "scripts/install.mjs"), "console.log(process.env.FIGMATE_NODE)");
+  cpSync(join(root, "install.sh"), join(source, "install.sh"));
+  mkdirSync(join(home, ".local/bin"), { recursive: true });
+  symlinkSync(process.execPath, join(home, ".local/bin/node"));
+  const r = spawnSync("/bin/bash", [join(source, "install.sh")], { env: { HOME: home, PATH: "/usr/bin:/bin" }, encoding: "utf8" });
+  assert.equal(r.stdout.trim(), join(home, ".local/bin/node"), r.stderr);
+  assert.equal(existsSync(join(home, ".figmate")), false);
+});
+
+test("npm is found next to Node, next to the real Node behind a link, or in the PATH", () => {
+  const [link, real, path] = [temp(), temp(), temp()];
+  const find = () => findNpm(join(link, "node"), join(real, "node"), `:${path}`);
+  assert.throws(find, /thiếu npm/);
+  for (const dir of [path, real, link]) {
+    writeFileSync(join(dir, "npm"), "");
+    assert.equal(find(), join(dir, "npm"));
+  }
 });
 
 test("release notes are the section of that version only", () => {

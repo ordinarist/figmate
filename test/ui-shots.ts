@@ -24,7 +24,7 @@ let failInstall = (_: Error) => {};
 const placed: any[] = [];
 const wss = startServer({
   port: 0, token, version, chatsDir: mkdtempSync(join(tmpdir(), "fcr-")),
-  checkClaude: async () => ({ login, plan: "max" }) as any,
+  checkClaude: async () => ({ login, plan: "max", version: "2.1.358" }) as any,
   updates: { check: async () => ({ version: newest, failed: false }), install: () => new Promise((_, no) => { failInstall = no; }) },
   pick: async () => "deep",
   run: async (i, call, emit) => {
@@ -218,6 +218,10 @@ login = "none";
 await again();
 await wait(`$("#card").textContent.includes("not signed in")`);
 await shot("14-chua-dang-nhap");
+login = "missing";
+await again();
+await wait(`$("#card").textContent.includes("not installed") && $("#compose").hidden`);
+await shot("14b-chua-co-claude-code");
 login = "ok";
 await again();
 await wait(`!$("#compose").hidden`);

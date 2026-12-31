@@ -10,6 +10,7 @@ NODE_DIST=https://nodejs.org/dist
 NODE=v24.24.0
 NODE_ARM64=a729e07b7a04780eaf657544ab0a6d6c25a64a06f835cbc4caf50d9fe4126e14
 NODE_X64=584e8ea7a28ae61bd74d550c23883026b6febf7c0def35588a0ff62128875272
+PLACES="$HOME/.local/bin /opt/homebrew/bin /usr/local/bin"
 SELF="${BASH_SOURCE[0]:-}" # trống khi chạy qua curl | bash
 TMP=""
 
@@ -31,11 +32,39 @@ from_release() {
 
 node_ok() { [ -x "$1" ] && "$1" -e 'const [a, b] = process.versions.node.split(".").map(Number); process.exit(a > 22 || (a === 22 && b >= 18) ? 0 : 1)' 2>/dev/null; }
 
-# Node riêng của Figmate, nên việc cài, đổi hay gỡ Node của máy không ảnh hưởng gì.
+# Node.js có sẵn trên máy. Chỗ cố định trước, vì đường dẫn của nvm đổi theo phiên bản.
+machine_node() {
+  while IFS= read -r node; do
+    case "$node" in "$HOME"/.figmate/*) continue ;; esac
+    if node_ok "$node"; then return; fi
+  done < <(for dir in $PLACES; do echo "$dir/node"; done; type -aP node || true)
+  return 1
+}
+
+# Bản đã tải cho Figmate từ trước.
 own_node() {
+  while IFS= read -r node; do
+    if node_ok "$node"; then return; fi
+  done < <(ls -d "$HOME"/.figmate/node/v*/bin/node 2>/dev/null || true)
+  return 1
+}
+
+find_node() {
+  if machine_node || own_node; then return; fi
+  local answer=""
+  echo "Figmate cần Node.js 22.18 trở lên, máy này chưa có."
+  printf "Tải một bản riêng cho Figmate (khoảng 50 MB, không đụng tới máy)? [y/N] "
+  read -r answer || true
+  echo
+  case "$answer" in
+    y | Y | yes | co | có) download_node ;;
+    *) stop "Đã dừng, chưa cài gì. Cài Node.js ở https://nodejs.org rồi chạy lại lệnh này." ;;
+  esac
+}
+
+download_node() {
   local home="$HOME/.figmate" arch=x64 sum="$NODE_X64"
   node="$home/node/$NODE/bin/node"
-  if node_ok "$node"; then return; fi
   if [ "$(/usr/sbin/sysctl -in hw.optional.arm64 2>/dev/null)" = 1 ]; then arch=arm64 sum="$NODE_ARM64"; fi
   mkdir -p -m 700 "$home"
   mkdir -p "$home/node"
@@ -49,14 +78,6 @@ own_node() {
   rm -rf "${home:?}/node/$NODE"
   mv "$TMP/node" "$home/node/$NODE"
   rm -rf "$TMP"
-}
-
-# Các lệnh không cài gì thì dùng Node nào có sẵn cũng được.
-any_node() {
-  while IFS= read -r node; do
-    if node_ok "$node"; then return; fi
-  done < <(ls -d "$HOME"/.figmate/node/v*/bin/node 2>/dev/null || true; type -aP node || true; echo /opt/homebrew/bin/node; echo /usr/local/bin/node)
-  stop "Máy chưa có Node.js. Chạy lệnh này không kèm tuỳ chọn thì Figmate sẽ tự tải."
 }
 
 main() {
@@ -75,10 +96,10 @@ main() {
   fi
   local node=""
   case " $* " in
-    *" --dry-run "* | *" --remove "* | *" --login "*) any_node ;;
-    *) own_node ;;
+    *" --dry-run "* | *" --remove "* | *" --login "*) machine_node || own_node || stop "Máy chưa có Node.js 22.18 trở lên. Cài ở https://nodejs.org rồi chạy lại." ;;
+    *) find_node ;;
   esac
-  "$node" "$here/scripts/install.mjs" "$@"
+  FIGMATE_NODE="$node" "$node" "$here/scripts/install.mjs" "$@"
 }
 
 main "$@"

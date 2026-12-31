@@ -11,8 +11,10 @@ Chat with Claude inside Figma: build a mobile version, fix a layout, or ask abou
 - A Mac. Only Apple silicon has been tested.
 - [Figma Desktop](https://www.figma.com/downloads/)
 - A Claude plan that includes Claude Code
+- [Claude Code](https://code.claude.com/docs/en/setup) 2.1.358 or newer: `curl -fsSL https://claude.ai/install.sh | bash`
+- [Node.js](https://nodejs.org) 22.18 or newer. If there is none, the installer asks before it downloads one just for Figmate.
 
-You do not need to install Claude Code or Node.js yourself. Figmate brings its own copies.
+Figmate uses the Claude Code on your Mac and its sign-in, but none of your skills, hooks, plugins or `CLAUDE.md` files. Without Claude Code, the plugin says so and the chat stays closed.
 
 ## Install
 
@@ -22,7 +24,7 @@ You do not need to install Claude Code or Node.js yourself. Figmate brings its o
 curl -fsSL https://raw.githubusercontent.com/ordinarist/figmate/main/install.sh | bash
 ```
 
-It downloads the newest release to `~/.figmate` with its own copy of Node.js, and sets up a small background service, called the bridge, that starts with your Mac. If you are not signed in to Claude, it opens the browser. The first install downloads a few hundred MB. Terminal messages are in Vietnamese for now.
+It downloads the newest release to `~/.figmate` and sets up a small background service, called the bridge, that starts with your Mac. If you are not signed in to Claude, it opens the browser. The first install takes about 100 MB of disk space. Terminal messages are in Vietnamese for now.
 
 **2. Add the plugin to Figma.** You only do this once:
 
@@ -66,6 +68,8 @@ The dot at the top is green when ready, blue when working, and yellow when somet
 |---|---|
 | "Can't reach Claude on this computer" | Run `bash ~/.figmate/app/install.sh` again. |
 | "The update did not work" | Press **Try again**, or run the install line above again. Details are in `~/.figmate/update.log`. |
+| "Claude Code is not installed", or "is too old" | Run the command shown in the plugin, then press **Check again**. |
+| Figmate stopped after Node.js was removed or changed | Run `bash ~/.figmate/app/install.sh` again. |
 | Still not connected | Read `~/.figmate/bridge.log`. |
 | "Figmate was updated" | Close the plugin and open it again. |
 
@@ -97,10 +101,10 @@ To start it again:
 launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/local.figmate.plist
 ```
 
-If you have never signed in to Claude on this Mac, run this once from the repository (Apple silicon):
+If you have never signed in to Claude on this Mac, run this once:
 
 ```bash
-./node_modules/@anthropic-ai/claude-agent-sdk-darwin-arm64/claude auth login
+claude auth login
 ```
 
 ### After a change

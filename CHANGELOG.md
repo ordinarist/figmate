@@ -2,6 +2,13 @@
 
 Đánh số theo SemVer. Số phiên bản nằm ở `package.json`, mỗi bản phát hành có tag `vX.Y.Z`.
 
+## 0.5.0 — 2026-12-31
+
+- Dùng Claude Code có sẵn trên máy, không tải bản riêng nữa. Cần Claude Code từ bản 2.1.358.
+- Máy chưa có Claude Code, hoặc bản quá cũ, thì plugin báo, khoá phần chat và hiện lệnh cần chạy.
+- Dùng Node.js có sẵn trên máy (từ bản 22.18). Chưa có thì bộ cài hỏi trước khi tải một bản riêng cho Figmate.
+- Bấm chấm trạng thái sẽ thấy phiên bản Claude Code đang dùng.
+
 ## 0.4.0 — 2026-12-30
 
 - Đính kèm PDF, Word (.docx), Excel (.xlsx), Markdown, CSV và text: bấm nút ghim giấy, kéo thả hoặc dán. File được đọc và kiểm trước khi gửi.

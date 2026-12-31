@@ -2,6 +2,7 @@
 import { query, type Options, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { Chat, Effort, ImageInput, PickedLevel, TurnUsage } from "../shared/protocol.ts";
 import { isUuid } from "./chats.ts";
+import { claudeEnv, claudePath } from "./claude.ts";
 import { WORK_DIR } from "./config.ts";
 import { REVIEW_PROMPT, SYSTEM_PROMPT } from "./prompt.ts";
 import { figmaTools, type CallPlugin } from "./tools.ts";
@@ -29,17 +30,12 @@ export type TurnEvent =
 
 export const isLostSession = (err: unknown) => /No conversation found/i.test(err instanceof Error ? err.message : String(err));
 
-/** Only the Claude login on this computer is used, never an API key or another provider. */
-export function claudeEnv(env: NodeJS.ProcessEnv): Record<string, string> {
-  const drop = /^(ANTHROPIC_(API_KEY|AUTH_TOKEN|BASE_URL)|CLAUDE_CODE_USE_.*|CLAUDECODE)$/;
-  return Object.fromEntries(Object.entries(env).filter((e): e is [string, string] => e[1] !== undefined && !drop.test(e[0])));
-}
-
 export function buildOptions(input: TurnInput, call: CallPlugin, abort: AbortController): Options {
   return {
     abortController: abort,
     cwd: WORK_DIR,
     env: claudeEnv(process.env),
+    pathToClaudeCodeExecutable: claudePath(),
     systemPrompt: input.review ? REVIEW_PROMPT : SYSTEM_PROMPT,
     tools: [], // no shell, no file access
     settingSources: [], // no user skills, hooks, plugins or rules
@@ -56,6 +52,7 @@ export function buildOptions(input: TurnInput, call: CallPlugin, abort: AbortCon
 }
 
 const HELP: Record<string, string> = {
+  missing: "Claude Code is not installed on this computer. Click the dot at the top to see how to install it, then send the message again.",
   authentication_failed: "Claude is not signed in on this computer. Click the dot at the top to see how to sign in, then send the message again.",
   billing_error: "There is a billing problem with the Claude plan. Check it on claude.ai.",
   rate_limit: "The Claude plan has reached its limit. Try again after it resets.",
@@ -64,6 +61,7 @@ const HELP: Record<string, string> = {
 
 export function explain(err: unknown): string {
   const text = err instanceof Error ? err.message : String(err);
+  if (text === "CLAUDE_MISSING") return HELP.missing!;
   if (/not logged in|\/login|authenticat|401/i.test(text)) return HELP.authentication_failed!;
   if (/usage limit|rate.?limit|429/i.test(text)) return HELP.rate_limit!;
   return `Claude ran into a problem: ${text.slice(0, 400)}`;

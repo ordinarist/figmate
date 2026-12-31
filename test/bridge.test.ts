@@ -10,7 +10,8 @@ import WebSocket from "ws";
 import { loadToken, moveOldData } from "../src/bridge/config.ts";
 import { buildPrompt, withHistory } from "../src/bridge/prompt.ts";
 import { startServer, type ServerOptions } from "../src/bridge/server.ts";
-import { buildOptions, claudeEnv } from "../src/bridge/turn.ts";
+import { claudeEnv, findClaude } from "../src/bridge/claude.ts";
+import { buildOptions } from "../src/bridge/turn.ts";
 import { docx, p, pdf, png } from "./make-files.ts";
 
 const token = "a".repeat(64);
@@ -416,6 +417,7 @@ test("Claude gets the figma tools and nothing else", () => {
   assert.equal(o.strictMcpConfig, true);
   assert.equal(o.permissionMode, "dontAsk");
   assert.equal(o.resume, undefined);
+  assert.equal(o.pathToClaudeCodeExecutable, findClaude(), "never the copy that comes with the SDK");
   assert.equal(o.model, "opus");
   assert.equal(o.effort, "medium");
   assert.deepEqual(claudeEnv({ ANTHROPIC_API_KEY: "x", ANTHROPIC_BASE_URL: "y", CLAUDE_CODE_USE_BEDROCK: "1", PATH: "p" }), { PATH: "p" });

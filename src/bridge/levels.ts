@@ -1,8 +1,9 @@
 // Which model answers a message when the user leaves it on Auto.
 import { query } from "@anthropic-ai/claude-agent-sdk";
 import type { Level, NodeRef, PickedLevel } from "../shared/protocol.ts";
+import { claudeEnv, claudePath } from "./claude.ts";
 import { WORK_DIR } from "./config.ts";
-import { claudeEnv, MODEL } from "./turn.ts";
+import { MODEL } from "./turn.ts";
 
 export type PickLevel = (text: string, nodes: NodeRef[], images: number, signal: AbortSignal) => Promise<PickedLevel | null>;
 
@@ -38,6 +39,7 @@ export const pickWithHaiku: PickLevel = async (text, nodes, images, signal) => {
         abortController,
         cwd: WORK_DIR,
         env: claudeEnv(process.env),
+        pathToClaudeCodeExecutable: claudePath(),
         model: MODEL.basic,
         effort: "low",
         systemPrompt: RULES,

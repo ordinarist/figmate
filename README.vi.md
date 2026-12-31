@@ -11,8 +11,10 @@ Chat với Claude ngay trong Figma: dựng bản mobile, sửa layout, hỏi v�
 - Máy Mac. Mới chỉ thử trên máy chip Apple.
 - [Figma Desktop](https://www.figma.com/downloads/)
 - Gói Claude có kèm Claude Code
+- [Claude Code](https://code.claude.com/docs/en/setup) từ bản 2.1.358: `curl -fsSL https://claude.ai/install.sh | bash`
+- [Node.js](https://nodejs.org) từ bản 22.18. Nếu máy chưa có, bộ cài sẽ hỏi trước khi tải một bản riêng cho Figmate.
 
-Bạn không cần tự cài Claude Code hay Node.js, Figmate mang theo sẵn.
+Figmate dùng Claude Code có sẵn trên máy và đăng nhập của nó, nhưng không dùng skill, hook, plugin hay file `CLAUDE.md` của bạn. Máy chưa có Claude Code thì plugin sẽ báo và khoá phần chat.
 
 ## Cài đặt
 
@@ -22,7 +24,7 @@ Bạn không cần tự cài Claude Code hay Node.js, Figmate mang theo sẵn.
 curl -fsSL https://raw.githubusercontent.com/ordinarist/figmate/main/install.sh | bash
 ```
 
-Bộ cài tải bản mới nhất về `~/.figmate`, kèm một bản Node.js riêng, rồi đặt một phần chạy nền nhỏ (gọi là cầu nối) tự mở cùng máy. Nếu bạn chưa đăng nhập Claude, nó sẽ mở trình duyệt. Lần đầu cần tải vài trăm MB.
+Bộ cài tải bản mới nhất về `~/.figmate` rồi đặt một phần chạy nền nhỏ (gọi là cầu nối) tự mở cùng máy. Nếu bạn chưa đăng nhập Claude, nó sẽ mở trình duyệt. Lần đầu chiếm khoảng 100 MB ổ đĩa.
 
 **2. Thêm plugin vào Figma.** Chỉ làm một lần:
 
@@ -65,6 +67,8 @@ Chấm tròn ở đầu cửa sổ: xanh lá là sẵn sàng, xanh dương là �
 | Trục trặc | Thử |
 |---|---|
 | "Can't reach Claude on this computer" | Chạy lại `bash ~/.figmate/app/install.sh`. |
+| "Claude Code is not installed" hoặc "is too old" | Chạy lệnh hiện trong plugin rồi bấm **Check again**. |
+| Figmate ngừng chạy sau khi gỡ hoặc đổi Node.js | Chạy lại `bash ~/.figmate/app/install.sh`. |
 | Vẫn chưa nối được | Xem `~/.figmate/bridge.log`. |
 | "The update did not work" | Bấm **Try again**, hoặc chạy lại dòng lệnh cài ở trên. Chi tiết nằm trong `~/.figmate/update.log`. |
 | "Figmate was updated" | Đóng plugin rồi mở lại. |
@@ -97,10 +101,10 @@ Bật lại:
 launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/local.figmate.plist
 ```
 
-Nếu máy chưa từng đăng nhập Claude, chạy một lần trong thư mục repo (máy chip Apple):
+Nếu máy chưa từng đăng nhập Claude, chạy một lần:
 
 ```bash
-./node_modules/@anthropic-ai/claude-agent-sdk-darwin-arm64/claude auth login
+claude auth login
 ```
 
 ### Sau khi sửa mã

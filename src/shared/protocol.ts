@@ -119,8 +119,10 @@ export type ToolReply =
   | { ok: false; error: string };
 
 export interface ClaudeStatus {
-  login: "ok" | "none" | "api_key" | "error";
+  login: "ok" | "none" | "api_key" | "error" | "missing" | "old";
   plan?: string;
+  /** Of the Claude Code on this computer */
+  version?: string;
 }
 
 export type ToBridge =

@@ -2,7 +2,7 @@
 // its own home folder, service name and port. Takes about a minute.  npm run test:install
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import WebSocket from "ws";
@@ -30,8 +30,9 @@ function source(version: string, broken = false) {
   edit("package-lock.json", /"version": "[^"]+"/, `"version": "${version}"`);
   edit("install.sh", "REPO=https://github.com/ordinarist/figmate", `REPO=file://${files}`);
   edit("install.sh", '"=https"', '"=https,file"');
+  edit("install.sh", /^PLACES=.*$/m, 'PLACES="$HOME/.local/bin"');
   edit("scripts/install.mjs", '"local.figmate"', `"${LABEL}"`);
-  edit("scripts/install.mjs", "const signedIn = await login(false);", "const signedIn = true;");
+  edit("scripts/install.mjs", "const claude = await login(false);", 'const claude = "ok";');
   edit("scripts/install.mjs", 'spawnSync("pbcopy", { input: manifest }).status === 0', "false");
   edit("src/shared/protocol.ts", /PORT = \d+/, `PORT = ${PORT}`);
   edit("src/bridge/update.ts", "await fetch(LATEST,", 'new Response(null, { headers: { location: "https://github.com/ordinarist/figmate/releases/tag/v9.0.1" } }) ?? await fetch(LATEST,');
@@ -69,11 +70,21 @@ const step = (text: string) => console.log(`${process.uptime().toFixed(0).padSta
 const installed = () => JSON.parse(readFileSync(join(home, ".figmate/app/package.json"), "utf8")).version;
 
 publish("9.0.1");
-const first = spawnSync("/bin/bash", [join(source("9.0.0"), "install.sh")], { env, encoding: "utf8" });
+const first = spawnSync("/bin/bash", [join(source("9.0.0"), "install.sh")], { env, input: "y\n", encoding: "utf8" });
 assert.equal(first.status, 0, first.stdout + first.stderr);
 assert.equal((await talk((m) => m.type === "ready")).version, "9.0.0");
 const plistFile = join(home, `Library/LaunchAgents/${LABEL}.plist`);
 assert.match(readFileSync(plistFile, "utf8"), /\.figmate\/node\/v[\d.]+\/bin\/node/);
+assert.deepEqual(readdirSync(join(home, ".figmate/app/node_modules/@anthropic-ai")).filter((n) => /-(darwin|linux|win32)-/.test(n)), [], "no Claude of its own");
+// Only where this Mac has none in the shared places can "missing" be seen; elsewhere that one is found.
+const shared = ["/opt/homebrew/bin/claude", "/usr/local/bin/claude"].some((f) => existsSync(f));
+if (!shared) assert.equal((await talk((m) => m.type === "status")).login, "missing");
+mkdirSync(join(home, ".local/bin"), { recursive: true });
+symlinkSync(realpathSync(join(homedir(), ".local/bin/claude")), join(home, ".local/bin/claude"));
+const status = await talk((m) => m.type === "status");
+assert.match(status.version, /^\d+\.\d+\.\d+$/);
+assert.ok(!["missing", "old", "error"].includes(status.login), status.login);
+step(shared ? "Tìm thấy Claude Code của máy" : "Chưa có Claude Code thì báo thiếu; cài xong là nhận ra, không cần khởi động lại");
 const { docx, p } = await import("./make-files.ts");
 const read = await talk((m) => m.type === "file_checked", { type: "file_check", id: "a", name: "a.docx", data: docx(p("Xin chào")).toString("base64") }, 20, "ready");
 assert.equal(read.kind, "word", read.error);
@@ -83,7 +94,8 @@ const mark = join(home, ".figmate/app/node_modules/.kept");
 writeFileSync(mark, "");
 await talk((m) => m.type === "ready" && m.version === "9.0.1", { type: "update" });
 assert.ok(existsSync(mark), "an update with the same libraries does not install them again");
-step("Bấm Update: lên bản mới, dùng lại thư viện");
+assert.match(readFileSync(plistFile, "utf8"), /\.figmate\/node\//, "the downloaded Node is kept without asking again");
+step("Bấm Update: lên bản mới, dùng lại thư viện và Node đã tải");
 
 // The new bridge answers a little before the installer has tidied up.
 for (let i = 0; i < 40 && existsSync(join(home, ".figmate/app.old")); i++) await new Promise((r) => setTimeout(r, 250));
@@ -94,6 +106,17 @@ assert.match(bad.stderr, /quay về bản trước/);
 assert.equal((await talk((m) => m.type === "ready")).version, "9.0.1");
 assert.equal(installed(), "9.0.1");
 step("Bản mới bị hỏng: tự quay về bản cũ và chạy lại");
+
+// This Mac gets its own Node: the next install uses that one and tidies up the download.
+symlinkSync(process.execPath, join(home, ".local/bin/node"));
+const own = spawnSync("/bin/bash", [join(base, "figmate-9.0.1/install.sh")], { env, input: "", encoding: "utf8" });
+assert.equal(own.status, 0, own.stdout + own.stderr);
+assert.equal((await talk((m) => m.type === "ready")).version, "9.0.1");
+assert.ok(readFileSync(plistFile, "utf8").includes(`<string>${join(home, ".local/bin/node")}</string>`));
+assert.deepEqual(readdirSync(join(home, ".figmate/node")), []);
+const again = await talk((m) => m.type === "file_checked", { type: "file_check", id: "b", name: "b.docx", data: docx(p("Xin chào")).toString("base64") }, 20, "ready");
+assert.equal(again.kind, "word", again.error);
+step("Máy có Node: dùng luôn, xoá bản đã tải, vẫn đọc được file");
 
 assert.deepEqual(readdirSync(join(home, ".figmate")).filter((n) => n.startsWith("app")), ["app"]);
 execFileSync("/bin/bash", [join(home, ".figmate/app/install.sh"), "--remove"], { env });
